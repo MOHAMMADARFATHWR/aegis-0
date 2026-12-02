@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">AEGIS-0</string>
+    <string name="safety_disclaimer">AEGIS-0 is an offline decision aid, not a replacement for emergency services or medical care. If cellular or satellite emergency calling is available, use it first.</string>
+    <string name="rf_silent_on_label">NO TRANSMIT</string>
+    <string name="rf_silent_hold_hint">Hold 0.8s</string>
+    <string name="nav_command">Command</string>
+    <string name="nav_nav">Nav</string>
+    <string name="nav_mesh">Mesh</string>
+    <string name="nav_intel">Intel</string>
+    <string name="command_input_hint">Ask AEGIS-0 (offline)…</string>
+    <string name="provisioning_title">Offline Provisioning Checklist</string>
+    <string name="provisioning_subtitle">Push or pick local files. Maps, compass, mesh, and manuals FTS work without the AI model.</string>
+    <string name="unverified_vault_tag">⚠ Not from vault: verify</string>
+    <string name="plant_id_caveat">⚠ Never eat or apply wild plants on AI visual identification alone.</string>
+</resources>

@@ -1,0 +1,6 @@
+{
+  "name": "AEGIS-0",
+  "description": "Zero-internet autonomous survival assistant powered by on-device Gemma 4, offline vector maps, hardware sensor navigation, encrypted Bluetooth mesh, and passive RF awareness.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

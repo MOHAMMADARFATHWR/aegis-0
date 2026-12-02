@@ -1,0 +1,93 @@
+{
+  "version": 8,
+  "name": "AEGIS-0 Night-Red NVG",
+  "sources": {
+    "aegis_pmtiles": {
+      "type": "vector",
+      "url": "{{PMTILES_URL}}"
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#050000"
+      }
+    },
+    {
+      "id": "landuse_park",
+      "type": "fill",
+      "source": "aegis_pmtiles",
+      "source-layer": "landuse",
+      "paint": {
+        "fill-color": "#0D0303"
+      }
+    },
+    {
+      "id": "water",
+      "type": "fill",
+      "source": "aegis_pmtiles",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#1F0707"
+      }
+    },
+    {
+      "id": "waterway",
+      "type": "line",
+      "source": "aegis_pmtiles",
+      "source-layer": "water",
+      "paint": {
+        "line-color": "#7F1D1D",
+        "line-width": 1.5
+      }
+    },
+    {
+      "id": "roads_minor",
+      "type": "line",
+      "source": "aegis_pmtiles",
+      "source-layer": "transportation",
+      "paint": {
+        "line-color": "#7F1D1D",
+        "line-width": 1.2
+      }
+    },
+    {
+      "id": "roads_major",
+      "type": "line",
+      "source": "aegis_pmtiles",
+      "source-layer": "transportation",
+      "filter": ["in", "class", "motorway", "trunk", "primary", "secondary"],
+      "paint": {
+        "line-color": "#D32F2F",
+        "line-width": 2.2
+      }
+    },
+    {
+      "id": "buildings",
+      "type": "fill",
+      "source": "aegis_pmtiles",
+      "source-layer": "building",
+      "paint": {
+        "fill-color": "#170606",
+        "fill-outline-color": "#4A1111"
+      }
+    },
+    {
+      "id": "place_labels",
+      "type": "symbol",
+      "source": "aegis_pmtiles",
+      "source-layer": "place",
+      "layout": {
+        "text-field": ["coalesce", ["get", "name:en"], ["get", "name"]],
+        "text-size": 13
+      },
+      "paint": {
+        "text-color": "#EF9A9A",
+        "text-halo-color": "#050000",
+        "text-halo-width": 1.5
+      }
+    }
+  ]
+}

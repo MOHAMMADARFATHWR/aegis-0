@@ -1,0 +1,1801 @@
+package com.example.ui.state
+
+import android.Manifest
+import android.app.Application
+import android.content.Context
+import android.content.pm.PackageManager
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.net.Uri
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.speech.SpeechRecognizer
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.agent.AegisToolRegistry
+import com.example.agent.AgentTurnEvent
+import com.example.agent.DeviceCapabilityInspector
+import com.example.agent.DoomsdayAgent
+import com.example.agent.InferenceBackend
+import com.example.agent.LiteRtLlmEngine
+import com.example.agent.LlmEngine
+import com.example.agent.LlmEngineState
+import com.example.agent.LlmFailureReason
+import com.example.agent.ToolExecutionOutcome
+import com.example.data.AndroidShellPreferences
+import com.example.data.GpxCodec
+import com.example.data.ManualVaultRepository
+import com.example.data.OfflineMapRepo
+import com.example.data.PinUnlockOutcome
+import com.example.data.PmTilesValidation
+import com.example.data.ProvisioningRepository
+import com.example.data.RfIntelRepository
+import com.example.data.SecurityHardeningManager
+import com.example.data.ShellPreferences
+import com.example.data.VaultIndexForegroundService
+import com.example.data.db.AegisDatabase
+import com.example.data.db.TrackPointEntity
+import com.example.hal.BaroHal
+import com.example.hal.CheckInTimerManager
+import com.example.hal.CompassHal
+import com.example.hal.CompassReading
+import com.example.hal.CoordinateFormat
+import com.example.hal.DeadReckoningIntegrator
+import com.example.hal.FlashlightMorseController
+import com.example.hal.GeoMath
+import com.example.hal.GnssHal
+import com.example.hal.GnssReading
+import com.example.hal.HalResult
+import com.example.hal.Phase5HardwareBridge
+import com.example.hal.PowerThermalHal
+import com.example.hal.RfScanHal
+import com.example.hal.SolarEphemeris
+import com.example.hal.StepHal
+import com.example.mesh.MeshChannel
+import com.example.mesh.MeshForegroundService
+import com.example.mesh.MeshRepository
+import com.example.mesh.MeshTransportFactory
+import com.example.mesh.SosPayload
+import com.example.mesh.SosState
+import com.example.mesh.SosStateMachine
+import com.example.ui.screens.ActiveNavigationTarget
+import com.example.ui.screens.IntelSubTab
+import com.example.ui.screens.IntelUiState
+import com.example.ui.screens.MeshUiState
+import com.example.ui.screens.NavUiState
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.util.UUID
+
+class AegisCommandViewModel @JvmOverloads constructor(
+    application: Application,
+    private val prefs: ShellPreferences = AndroidShellPreferences(application),
+    private val provisioningRepo: ProvisioningRepository = ProvisioningRepository(application),
+    private val llmEngine: LlmEngine = LiteRtLlmEngine(),
+    injectedOfflineMapRepo: OfflineMapRepo? = null,
+) : AndroidViewModel(application), SensorEventListener {
+
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    private val offlineMapRepo: OfflineMapRepo? = injectedOfflineMapRepo ?: runCatching {
+        val db = AegisDatabase.getInstance(application)
+        OfflineMapRepo(application, db, provisioningRepo)
+    }.getOrNull()
+
+    private val meshRepo: MeshRepository? = runCatching {
+        MeshRepository.getOrCreate(application)
+    }.getOrNull()
+
+    private val rfScanHal = RfScanHal(application)
+    private val rfIntelRepo: RfIntelRepository? = runCatching {
+        RfIntelRepository(application, AegisDatabase.getInstance(application), provisioningRepo)
+    }.getOrNull()
+    private val manualVaultRepo: ManualVaultRepository? = runCatching {
+        ManualVaultRepository.getOrCreate(application, provisioningRepo)
+    }.getOrNull()
+    private val stepHal = StepHal(application)
+    private val powerThermalHal = PowerThermalHal(application)
+    private val deadReckoningIntegrator = DeadReckoningIntegrator(prefs.getStrideMeters().toDouble())
+
+    @Volatile
+    private var latestGnss: GnssReading? = null
+
+    @Volatile
+    private var latestCompass: CompassReading? = null
+
+    private var activeTrackId: String = "track_default"
+    private var backtrackQueue: List<TrackPointEntity> = emptyList()
+    private var backtrackIndex: Int = 0
+    private var lastPoiQueryCoords: Pair<Double, Double>? = null
+    private var powerProfileExplicitlyOverridden: Boolean = prefs.getPowerProfile() != null
+    private var thermalDowngradeTriggered: Boolean = false
+
+    private val hardwareBridge = Phase5HardwareBridge(
+        context = application,
+        provisioningRepo = provisioningRepo,
+        isRfSilentProvider = { _uiState.value.isRfSilent },
+        telemetryProvider = { _uiState.value.telemetry },
+        gnssReadingProvider = { latestGnss },
+        compassReadingProvider = { latestCompass },
+        trueNorthProvider = { _navState.value.trueNorth },
+        offlineMapRepoProvider = { offlineMapRepo },
+        meshRepositoryProvider = { meshRepo },
+        rfScanHal = rfScanHal,
+        rfIntelRepoProvider = { rfIntelRepo },
+        manualVaultRepoProvider = { manualVaultRepo },
+        rfRetentionHoursProvider = { _intelState.value.rfRetentionHours },
+    )
+
+    private val toolRegistry = AegisToolRegistry(
+        hardwareBridge = hardwareBridge,
+        isRfSilentProvider = { _uiState.value.isRfSilent },
+        confirmTransmit = { channel, text, priority ->
+            requestUserTransmitConfirmation(channel, text, priority)
+        },
+    )
+
+    private val agent = DoomsdayAgent(
+        engine = llmEngine,
+        toolRegistry = toolRegistry,
+    )
+
+    private val _uiState = MutableStateFlow(buildInitialState(application))
+    val uiState: StateFlow<AegisShellState> = _uiState.asStateFlow()
+
+    private val _navState = MutableStateFlow(
+        NavUiState(
+            telemetry = _uiState.value.telemetry,
+            isRecordingTrack = prefs.isActiveTrackRecording(),
+        ),
+    )
+    val navState: StateFlow<NavUiState> = _navState.asStateFlow()
+
+    private val _meshState = MutableStateFlow(buildInitialMeshState(application))
+    val meshState: StateFlow<MeshUiState> = _meshState.asStateFlow()
+
+    private val _intelState = MutableStateFlow(
+        IntelUiState(
+            rfRetentionHours = prefs.getRfRetentionHours(),
+            checkInIntervalMin = prefs.getCheckInIntervalMinutes(),
+            strideMeters = prefs.getStrideMeters(),
+        ),
+    )
+    val intelState: StateFlow<IntelUiState> = _intelState.asStateFlow()
+
+    private val sosStateMachine = SosStateMachine(
+        scope = viewModelScope,
+        isRfSilentProvider = { _uiState.value.isRfSilent },
+        payloadFactory = { note ->
+            val tel = _uiState.value.telemetry
+            val g = latestGnss
+            SosPayload(
+                nodeIdHex = meshRepo?.crypto?.identity?.nodeIdHex ?: "local",
+                timestampMs = System.currentTimeMillis(),
+                lat = g?.latitude ?: tel.latitude,
+                lon = g?.longitude ?: tel.longitude,
+                accuracyMeters = g?.accuracyMeters ?: tel.accuracyMeters,
+                fixAgeSeconds = g?.fixAgeSeconds() ?: tel.fixAgeSeconds,
+                batteryPct = _uiState.value.batteryPct,
+                note = note,
+            )
+        },
+        onTransmitSos = { payload ->
+            val repo = meshRepo
+            if (repo == null) {
+                0
+            } else {
+                repo.queueOutboundMessage(
+                    channel = MeshChannel.PUBLIC,
+                    text = payload.formatWireText(),
+                    priority = "sos",
+                    lat = payload.lat,
+                    lon = payload.lon,
+                    accuracyM = payload.accuracyMeters,
+                    batteryPct = payload.batteryPct,
+                )
+                MeshForegroundService.syncWithRfState(getApplication())
+                repo.livePeers.value.size
+            }
+        },
+        onHapticTick = { triggerHapticPulse(80L) },
+    )
+
+    private val checkInTimerManager = CheckInTimerManager(
+        scope = viewModelScope,
+        prefs = prefs,
+        isRfSilentProvider = { _uiState.value.isRfSilent },
+        onHapticAlarm = { triggerHapticPulse(200L) },
+        onEscalateToSos = { armSosBeacon("Missed check-in timer auto-SOS") },
+    )
+
+    private val cachedHashes = mutableMapOf<String, String>()
+    private var activeTurnJob: Job? = null
+    private var gnssObserverJob: Job? = null
+    private var morseJob: Job? = null
+    private var lowLightPromptShown = false
+
+    private val morseController = FlashlightMorseController(application)
+
+    private val sensorManager = runCatching {
+        application.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+    }.getOrNull()
+    private val lightSensor = runCatching {
+        sensorManager?.getDefaultSensor(Sensor.TYPE_LIGHT)
+    }.getOrNull()
+
+    private val gnssHal = GnssHal(application)
+    private val compassHal = CompassHal(application) {
+        latestGnss?.let { Triple(it.latitude, it.longitude, it.altitudeMeters) }
+    }
+    private val baroHal = BaroHal(application)
+
+    init {
+        observeEngineState()
+        refreshSystemReadings()
+        refreshProvisioningAssets()
+        refreshNavMapPack()
+        observeCompassHal()
+        observeGnssHal(_uiState.value.powerProfile)
+        observeBaroHal()
+        observeWaypointsAndTrack()
+        observeMeshAndSos()
+        observePhase5Telemetry()
+        checkInTimerManager.restoreIfPersisted()
+        restorePersistedSosIfActive()
+        if (!prefs.isRfSilent()) {
+            runCatching { MeshForegroundService.syncWithRfState(application) }
+        }
+        registerAmbientLightIfAvailable()
+        autoInitializeModelIfReady()
+    }
+
+    private fun restorePersistedSosIfActive() {
+        val savedSosNote = prefs.getPersistedSosNote() ?: return
+        if (!prefs.isRfSilent()) {
+            sosStateMachine.armAndStartCountdown(savedSosNote)
+        }
+    }
+
+    private fun buildInitialState(app: Application): AegisShellState {
+        val rfSilent = prefs.isRfSilent()
+        val nightRed = prefs.isNightRedMode()
+        val hasTelephony = runCatching {
+            app.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)
+        }.getOrDefault(false)
+        val speechAvailable = runCatching {
+            SpeechRecognizer.isOnDeviceRecognitionAvailable(app)
+        }.getOrDefault(false)
+        val batteryPct = hardwareBridge.readBatteryPct()
+        val profile = prefs.getPowerProfile() ?: autoProfileForBattery(batteryPct)
+        val hasPin = prefs.getNormalPinHash() != null
+
+        return AegisShellState(
+            isRfSilent = rfSilent,
+            nightRedMode = nightRed,
+            batteryPct = batteryPct,
+            powerProfile = profile,
+            telemetry = TelemetrySnapshot(
+                barometerAvailable = hardwareBridge.hasBarometer(),
+            ),
+            isOnDeviceSpeechAvailable = speechAvailable,
+            emergencyDialAvailable = hasTelephony,
+            flagSecureEnabled = prefs.isFlagSecureEnabled(),
+            hasLockPinConfigured = hasPin,
+            isLockedWithPin = hasPin,
+            isDuressMode = prefs.isDuressVaultActive(),
+        )
+    }
+
+    private fun autoProfileForBattery(batteryPct: Int): PowerProfile {
+        return when {
+            batteryPct < 15 -> PowerProfile.SURVIVAL
+            batteryPct < 30 -> PowerProfile.CONSERVE
+            else -> PowerProfile.NORMAL
+        }
+    }
+
+    private fun observeEngineState() {
+        viewModelScope.launch {
+            agent.engineState.collect { engineState ->
+                val banner = when (engineState) {
+                    is LlmEngineState.Loading ->
+                        "Loading Gemma 4 (${engineState.backend.name})…"
+                    is LlmEngineState.Ready ->
+                        if (engineState.fellBackToCpu) {
+                            "GPU delegate unavailable — fell back to CPU (slower)"
+                        } else {
+                            null
+                        }
+                    is LlmEngineState.Failed -> engineState.message
+                    LlmEngineState.Unloaded,
+                    LlmEngineState.Closing,
+                    is LlmEngineState.Generating -> _uiState.value.modelBannerMessage
+                }
+                _uiState.update {
+                    it.copy(
+                        llmState = engineState,
+                        modelBannerMessage = banner,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun observeCompassHal() {
+        viewModelScope.launch {
+            runCatching {
+                compassHal.observeHeading()
+                    .catch { emit(HalResult.Error(it)) }
+                    .collect { result ->
+                        when (result) {
+                            is HalResult.Ok -> {
+                                val r = result.data
+                                latestCompass = r
+                                val trueNorth = _navState.value.trueNorth
+                                val activeDeg = if (trueNorth) r.trueDeg else r.magDeg
+                                val cardinal = GeoMath.cardinalDirection(activeDeg)
+                                _uiState.update { shell ->
+                                    val updatedTel = shell.telemetry.copy(
+                                        headingDeg = activeDeg,
+                                        headingCardinal = cardinal,
+                                        headingTrueNorth = trueNorth,
+                                        compassCalNeeded = r.calibrationNeeded,
+                                        compassUnavailable = false,
+                                    )
+                                    _navState.update { nav ->
+                                        nav.copy(
+                                            telemetry = updatedTel,
+                                            compassDeclinationDeg = r.declinationDeg,
+                                            compassDeclinationUnknown = r.declinationUnknown,
+                                        )
+                                    }
+                                    shell.copy(telemetry = updatedTel)
+                                }
+                            }
+                            is HalResult.Unavailable -> {
+                                _uiState.update { shell ->
+                                    val updatedTel = shell.telemetry.copy(compassUnavailable = true)
+                                    _navState.update { it.copy(telemetry = updatedTel) }
+                                    shell.copy(telemetry = updatedTel)
+                                }
+                            }
+                            is HalResult.PermissionDenied,
+                            is HalResult.Error -> Unit
+                        }
+                    }
+            }
+        }
+    }
+
+    private fun observeGnssHal(powerProfile: PowerProfile) {
+        gnssObserverJob?.cancel()
+        gnssObserverJob = viewModelScope.launch {
+            runCatching {
+                gnssHal.observeGnss(powerProfile)
+                    .catch { emit(HalResult.Error(it)) }
+                    .collect { result ->
+                        when (result) {
+                            is HalResult.Ok -> {
+                                val g = result.data
+                                latestGnss = g
+                                deadReckoningIntegrator.anchorOnGnssFix(g.latitude, g.longitude)
+                                _intelState.update {
+                                    it.copy(
+                                        deadReckoningSteps = 0,
+                                        deadReckoningDistanceM = 0.0,
+                                        solarTimes = runCatching { SolarEphemeris.calculate(g.latitude, g.longitude) }.getOrNull(),
+                                    )
+                                }
+                                _uiState.update { shell ->
+                                    val updatedTel = shell.telemetry.copy(
+                                        latitude = g.latitude,
+                                        longitude = g.longitude,
+                                        accuracyMeters = g.accuracyMeters,
+                                        altitudeMeters = g.altitudeMeters,
+                                        satsUsed = g.satsUsed,
+                                        satsInView = g.satsInView,
+                                        fixAgeSeconds = g.fixAgeSeconds(),
+                                        mode = TelemetryMode.GNSS,
+                                    )
+                                    _navState.update { nav ->
+                                        nav.copy(
+                                            telemetry = updatedTel,
+                                            walkingSpeedMps = if (g.speedMps > 0.3f) g.speedMps else 1.3f,
+                                        )
+                                    }
+                                    shell.copy(telemetry = updatedTel)
+                                }
+                                if (_navState.value.isRecordingTrack) {
+                                    val heading = latestCompass?.trueDeg ?: g.bearingDeg.toDouble()
+                                    launch(Dispatchers.IO) {
+                                        offlineMapRepo?.maybeRecordTrackPoint(
+                                            trackId = activeTrackId,
+                                            lat = g.latitude,
+                                            lon = g.longitude,
+                                            altM = g.altitudeMeters,
+                                            bearingDeg = heading,
+                                        )
+                                    }
+                                }
+                                advanceBacktrackIfReached(g.latitude, g.longitude)
+                                maybeRefreshPoisForMove(g.latitude, g.longitude)
+                            }
+                            is HalResult.PermissionDenied -> {
+                                _uiState.update { shell ->
+                                    val updatedTel = shell.telemetry.copy(mode = TelemetryMode.PERMISSION_DENIED)
+                                    _navState.update { it.copy(telemetry = updatedTel) }
+                                    shell.copy(telemetry = updatedTel)
+                                }
+                            }
+                            is HalResult.Unavailable -> {
+                                _uiState.update { shell ->
+                                    val updatedTel = shell.telemetry.copy(mode = TelemetryMode.NO_FIX)
+                                    _navState.update { it.copy(telemetry = updatedTel) }
+                                    shell.copy(telemetry = updatedTel)
+                                }
+                            }
+                            is HalResult.Error -> Unit
+                        }
+                    }
+            }
+        }
+    }
+
+    private fun observeBaroHal() {
+        viewModelScope.launch {
+            runCatching {
+                baroHal.observeBarometer()
+                    .catch { emit(HalResult.Error(it)) }
+                    .collect { result ->
+                        when (result) {
+                            is HalResult.Ok -> {
+                                val b = result.data
+                                _uiState.update { shell ->
+                                    val updatedTel = shell.telemetry.copy(
+                                        barometerAvailable = true,
+                                        pressureHpa = b.pressureHpa,
+                                        pressureTrend3hHpa = b.trend3hHpa,
+                                        stormDropWarning = b.stormDropWarning,
+                                    )
+                                    _navState.update { it.copy(telemetry = updatedTel) }
+                                    shell.copy(telemetry = updatedTel)
+                                }
+                            }
+                            is HalResult.Unavailable -> {
+                                _uiState.update { shell ->
+                                    val updatedTel = shell.telemetry.copy(barometerAvailable = false)
+                                    _navState.update { it.copy(telemetry = updatedTel) }
+                                    shell.copy(telemetry = updatedTel)
+                                }
+                            }
+                            is HalResult.PermissionDenied,
+                            is HalResult.Error -> Unit
+                        }
+                    }
+            }
+        }
+    }
+
+    private fun observeWaypointsAndTrack() {
+        val repo = offlineMapRepo ?: return
+        viewModelScope.launch {
+            runCatching {
+                repo.observeWaypoints().collect { wps ->
+                    val filtered = if (_uiState.value.isDuressMode) emptyList() else wps
+                    _navState.update { it.copy(waypoints = filtered) }
+                }
+            }
+        }
+        viewModelScope.launch {
+            runCatching {
+                repo.observeTrack(activeTrackId).collect { pts ->
+                    val filtered = if (_uiState.value.isDuressMode) emptyList() else pts
+                    _navState.update { it.copy(trackPoints = filtered) }
+                }
+            }
+        }
+    }
+
+    fun refreshNavMapPack() {
+        val repo = offlineMapRepo ?: return
+        val validation = runCatching { repo.validatePmTiles() }
+            .getOrElse { PmTilesValidation.Invalid("PMTiles validation error") }
+        val styleJson = if (validation is PmTilesValidation.Valid) {
+            runCatching {
+                repo.loadStyleJson(validation.path, _uiState.value.nightRedMode)
+            }.getOrNull()
+        } else {
+            null
+        }
+        _navState.update {
+            it.copy(
+                pmTilesValidation = validation,
+                styleJson = styleJson,
+            )
+        }
+        refreshNearbyPois()
+    }
+
+    private fun maybeRefreshPoisForMove(lat: Double, lon: Double) {
+        val prev = lastPoiQueryCoords
+        if (prev == null || GeoMath.haversineDistanceMeters(prev.first, prev.second, lat, lon) >= 150.0) {
+            lastPoiQueryCoords = lat to lon
+            refreshNearbyPois()
+        }
+    }
+
+    fun refreshNearbyPois() {
+        val repo = offlineMapRepo ?: return
+        val category = _navState.value.selectedCategory
+        if (category == "waypoints") return
+        val tel = _uiState.value.telemetry
+        val lat = tel.latitude ?: return
+        val lon = tel.longitude ?: return
+
+        viewModelScope.launch {
+            _navState.update { it.copy(isLoadingPois = true, poiErrorMessage = null) }
+            val result = repo.queryNearbyPois(
+                category = category,
+                centerLat = lat,
+                centerLon = lon,
+                radiusMeters = 25_000,
+                limit = 10,
+            )
+            result.fold(
+                onSuccess = { pois ->
+                    _navState.update {
+                        it.copy(
+                            nearbyPois = pois,
+                            isLoadingPois = false,
+                            poiErrorMessage = null,
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _navState.update {
+                        it.copy(
+                            nearbyPois = emptyList(),
+                            isLoadingPois = false,
+                            poiErrorMessage = if (err.message == "no_data_pack") {
+                                "Push intel/aegis_intel.db via Provisioning to search offline POIs."
+                            } else {
+                                err.message
+                            },
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun toggleTrueMagnetic() {
+        val nextTrueNorth = !_navState.value.trueNorth
+        val r = latestCompass
+        _uiState.update { shell ->
+            val updatedTel = if (r != null) {
+                val deg = if (nextTrueNorth) r.trueDeg else r.magDeg
+                shell.telemetry.copy(
+                    headingDeg = deg,
+                    headingCardinal = GeoMath.cardinalDirection(deg),
+                    headingTrueNorth = nextTrueNorth,
+                )
+            } else {
+                shell.telemetry.copy(headingTrueNorth = nextTrueNorth)
+            }
+            _navState.update { it.copy(trueNorth = nextTrueNorth, telemetry = updatedTel) }
+            shell.copy(telemetry = updatedTel)
+        }
+    }
+
+    fun cycleCoordinateFormat() {
+        _navState.update { nav ->
+            val values = CoordinateFormat.entries
+            val next = values[(nav.coordinateFormat.ordinal + 1) % values.size]
+            nav.copy(coordinateFormat = next)
+        }
+    }
+
+    fun toggleTrackRecording() {
+        _navState.update { nav ->
+            val next = !nav.isRecordingTrack
+            prefs.setActiveTrackRecording(next)
+            if (next && latestGnss != null) {
+                val g = latestGnss!!
+                val heading = latestCompass?.trueDeg ?: g.bearingDeg.toDouble()
+                viewModelScope.launch(Dispatchers.IO) {
+                    offlineMapRepo?.maybeRecordTrackPoint(
+                        trackId = activeTrackId,
+                        lat = g.latitude,
+                        lon = g.longitude,
+                        altM = g.altitudeMeters,
+                        bearingDeg = heading,
+                    )
+                }
+            }
+            nav.copy(isRecordingTrack = next)
+        }
+    }
+
+    fun startBacktrack() {
+        val pts = _navState.value.trackPoints
+        if (pts.size < 2) return
+        val reversed = pts.asReversed()
+        backtrackQueue = reversed
+        backtrackIndex = 0
+        val firstTarget = reversed.first()
+        _navState.update {
+            it.copy(
+                isBacktracking = true,
+                activeTarget = ActiveNavigationTarget(
+                    label = "Breadcrumb #${firstTarget.seq}",
+                    lat = firstTarget.lat,
+                    lon = firstTarget.lon,
+                    isBacktrack = true,
+                ),
+            )
+        }
+    }
+
+    private fun advanceBacktrackIfReached(lat: Double, lon: Double) {
+        if (!_navState.value.isBacktracking || backtrackQueue.isEmpty()) return
+        val currentTarget = backtrackQueue.getOrNull(backtrackIndex) ?: return
+        val dist = GeoMath.haversineDistanceMeters(lat, lon, currentTarget.lat, currentTarget.lon)
+        if (dist <= 15.0) {
+            if (backtrackIndex < backtrackQueue.lastIndex) {
+                backtrackIndex++
+                val nextPt = backtrackQueue[backtrackIndex]
+                _navState.update {
+                    it.copy(
+                        activeTarget = ActiveNavigationTarget(
+                            label = "Breadcrumb #${nextPt.seq}",
+                            lat = nextPt.lat,
+                            lon = nextPt.lon,
+                            isBacktrack = true,
+                        ),
+                    )
+                }
+            } else {
+                stopNavigation()
+            }
+        }
+    }
+
+    fun stopNavigation() {
+        backtrackQueue = emptyList()
+        backtrackIndex = 0
+        _navState.update { it.copy(isBacktracking = false, activeTarget = null) }
+    }
+
+    fun selectNavCategory(category: String?) {
+        _navState.update { it.copy(selectedCategory = category) }
+        refreshNearbyPois()
+    }
+
+    fun updateNavSearchQuery(query: String) {
+        _navState.update { it.copy(searchQuery = query) }
+    }
+
+    fun navigateToTarget(target: ActiveNavigationTarget) {
+        _navState.update { it.copy(isBacktracking = target.isBacktrack, activeTarget = target) }
+    }
+
+    fun dropWaypoint(name: String, note: String?, lat: Double, lon: Double) {
+        val repo = offlineMapRepo ?: return
+        viewModelScope.launch {
+            repo.addWaypoint(name = name, note = note, lat = lat, lon = lon)
+        }
+    }
+
+    fun refreshSystemReadings() {
+        val app = getApplication<Application>()
+        val battery = hardwareBridge.readBatteryPct()
+        val modelFile = provisioningRepo.resolveModelFile(_uiState.value.deviceTier)
+        val preFlight = runCatching {
+            DeviceCapabilityInspector.inspectPreFlight(
+                context = app,
+                modelPath = modelFile.absolutePath,
+            )
+        }.getOrNull()
+        val autoProfile = prefs.getPowerProfile() ?: autoProfileForBattery(battery)
+        _uiState.update {
+            it.copy(
+                batteryPct = battery,
+                powerProfile = autoProfile,
+                deviceTier = preFlight?.deviceTier ?: it.deviceTier,
+                availableRamMb = preFlight?.availableRamMb ?: it.availableRamMb,
+                telemetry = it.telemetry.copy(
+                    barometerAvailable = hardwareBridge.hasBarometer(),
+                ),
+            )
+        }
+    }
+
+    fun refreshProvisioningAssets() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingAssets = true) }
+            val assets = provisioningRepo.scanAssets(
+                tier = _uiState.value.deviceTier,
+                cachedHashes = cachedHashes,
+            )
+            _uiState.update {
+                it.copy(
+                    provisioningAssets = assets,
+                    isLoadingAssets = false,
+                )
+            }
+        }
+    }
+
+    fun autoInitializeModelIfReady() {
+        viewModelScope.launch {
+            if (_uiState.value.powerProfile == PowerProfile.SURVIVAL) {
+                _uiState.update {
+                    it.copy(modelBannerMessage = "Survival power profile (<15%): Gemma 4 unloaded to save battery.")
+                }
+                return@launch
+            }
+            val app = getApplication<Application>()
+            val tier = _uiState.value.deviceTier
+            val modelFile = provisioningRepo.resolveModelFile(tier)
+            val preFlight = runCatching {
+                DeviceCapabilityInspector.inspectPreFlight(
+                    context = app,
+                    modelPath = modelFile.absolutePath,
+                )
+            }.getOrNull() ?: return@launch
+            if (!preFlight.ok) {
+                val reason = preFlight.failureReason ?: LlmFailureReason.MODEL_MISSING
+                _uiState.update {
+                    it.copy(
+                        llmState = LlmEngineState.Failed(reason, preFlight.message),
+                        modelBannerMessage = preFlight.message,
+                    )
+                }
+                return@launch
+            }
+
+            val preferredBackend = if (_uiState.value.powerProfile == PowerProfile.CONSERVE) {
+                InferenceBackend.CPU
+            } else {
+                preFlight.deviceTier.preferredBackend
+            }
+
+            val cachePath = runCatching { app.cacheDir.absolutePath }.getOrNull()
+            agent.initialize(
+                modelPath = modelFile.absolutePath,
+                preferredBackend = preferredBackend,
+                thinkingTokenBudget = _uiState.value.powerProfile.thinkingBudget.coerceAtLeast(128),
+                cacheDir = cachePath,
+            )
+        }
+    }
+
+    fun setDestination(destination: AegisDestination) {
+        _uiState.update {
+            it.copy(
+                currentDestination = destination,
+                dockVisible = true,
+            )
+        }
+        when (destination) {
+            AegisDestination.NAV -> refreshNavMapPack()
+            AegisDestination.INTEL -> {
+                refreshVaultFiles()
+                refreshSolarTimesFromCurrentCoords()
+            }
+            else -> Unit
+        }
+    }
+
+    fun setDockVisible(visible: Boolean) {
+        _uiState.update { state ->
+            state.copy(dockVisible = if (state.isSosArmed) true else visible)
+        }
+    }
+
+    fun openStatusSheet(kind: StatusSheetKind?) {
+        _uiState.update { it.copy(activeToolStatusSheet = kind) }
+    }
+
+    fun setShowProvisioningChecklist(show: Boolean) {
+        _uiState.update { it.copy(showProvisioningChecklist = show) }
+        if (show) refreshProvisioningAssets()
+    }
+
+    fun dismissSafetyBanner() {
+        _uiState.update { it.copy(showSafetyBanner = false) }
+    }
+
+    fun toggleRfSilent() {
+        val next = !_uiState.value.isRfSilent
+        prefs.setRfSilent(next)
+        _uiState.update { it.copy(isRfSilent = next) }
+        if (next) {
+            prefs.setPersistedSosNote(null)
+            sosStateMachine.onRfSilentEnabled()
+        }
+        runCatching { MeshForegroundService.syncWithRfState(getApplication()) }
+    }
+
+    private fun buildInitialMeshState(app: Application): MeshUiState {
+        val hasPerms = hasBleMeshPermissions(app)
+        val isDozeExempt = MeshForegroundService.isIgnoringBatteryOptimizations(app)
+        val transportLabel = if (MeshTransportFactory.isPlayServicesAvailable(app)) {
+            "Nearby P2P_CLUSTER"
+        } else {
+            "BLE GATT Mesh"
+        }
+        return MeshUiState(
+            localCallsign = meshRepo?.crypto?.identity?.shortCallsign() ?: "AEGIS-LOCAL",
+            localQrPayload = meshRepo?.crypto?.identity?.qrSharePayload().orEmpty(),
+            transportLabel = transportLabel,
+            permissionsGranted = hasPerms,
+            isBatteryOptimizationExempt = isDozeExempt,
+        )
+    }
+
+    private fun hasBleMeshPermissions(context: Context): Boolean {
+        return runCatching {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_ADVERTISE) == PackageManager.PERMISSION_GRANTED &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
+    }
+
+    private fun observeMeshAndSos() {
+        val repo = meshRepo
+        if (repo != null) {
+            viewModelScope.launch {
+                runCatching {
+                    repo.observePeers().collect { peerList ->
+                        _meshState.update { it.copy(peers = peerList) }
+                        _uiState.update { it.copy(meshPeerCount = peerList.size) }
+                    }
+                }
+            }
+            viewModelScope.launch {
+                runCatching {
+                    repo.observeMessages().collect { msgs ->
+                        val visible = if (_uiState.value.isDuressMode) emptyList() else msgs
+                        _meshState.update { it.copy(messages = visible) }
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            sosStateMachine.state.collect { sos ->
+                val armed = sos is SosState.Armed ||
+                    sos is SosState.Countdown ||
+                    sos is SosState.Broadcasting ||
+                    sos is SosState.Retrying ||
+                    sos is SosState.Acked
+                _meshState.update { it.copy(sosState = sos) }
+                _uiState.update { shell ->
+                    shell.copy(
+                        isSosArmed = armed,
+                        dockVisible = if (armed) true else shell.dockVisible,
+                    )
+                }
+            }
+        }
+    }
+
+    fun selectMeshChannel(channel: MeshChannel) {
+        _meshState.update { it.copy(selectedChannel = channel) }
+    }
+
+    fun updateGroupPassphrase(passphrase: String) {
+        meshRepo?.setGroupPassphrase(passphrase)
+        _meshState.update { it.copy(groupPassphrase = passphrase) }
+    }
+
+    fun selectDirectPeer(peerId: String?) {
+        _meshState.update { it.copy(selectedDirectPeerId = peerId) }
+    }
+
+    fun toggleMeshIncludeLocation() {
+        _meshState.update { it.copy(includeLocation = !it.includeLocation) }
+    }
+
+    fun updateMeshComposer(text: String) {
+        _meshState.update { it.copy(composerText = text.take(240)) }
+    }
+
+    fun sendMeshChatMessage() {
+        val current = _meshState.value
+        val text = current.composerText.trim()
+        if (text.isEmpty() || _uiState.value.isRfSilent) return
+        val repo = meshRepo ?: return
+        _meshState.update { it.copy(composerText = "") }
+        viewModelScope.launch {
+            val tel = _uiState.value.telemetry
+            val g = latestGnss
+            val includeLoc = current.includeLocation
+            repo.queueOutboundMessage(
+                channel = current.selectedChannel,
+                text = text,
+                priority = "normal",
+                targetPeerIdHex = current.selectedDirectPeerId,
+                lat = if (includeLoc) g?.latitude ?: tel.latitude else null,
+                lon = if (includeLoc) g?.longitude ?: tel.longitude else null,
+                accuracyM = if (includeLoc) g?.accuracyMeters ?: tel.accuracyMeters else null,
+            )
+            runCatching { MeshForegroundService.syncWithRfState(getApplication()) }
+        }
+    }
+
+    fun verifyMeshPeer(peerId: String, verified: Boolean) {
+        val repo = meshRepo ?: return
+        viewModelScope.launch {
+            repo.verifyPeerOutOfBand(peerId, verified)
+        }
+    }
+
+    fun sendRangeTestPing(peerId: String) {
+        val repo = meshRepo ?: return
+        if (_uiState.value.isRfSilent) return
+        viewModelScope.launch {
+            repo.queueOutboundMessage(
+                channel = MeshChannel.DIRECT,
+                text = "RANGE_PING from ${repo.crypto.identity.shortCallsign()}",
+                priority = "normal",
+                targetPeerIdHex = peerId,
+            )
+            runCatching { MeshForegroundService.syncWithRfState(getApplication()) }
+        }
+    }
+
+    fun armSosBeacon(note: String = "Need assistance") {
+        if (!prefs.isRfSilent()) {
+            prefs.setPersistedSosNote(note)
+        }
+        sosStateMachine.armAndStartCountdown(note)
+    }
+
+    fun cancelSosBeacon() {
+        prefs.setPersistedSosNote(null)
+        sosStateMachine.cancelOrStop()
+    }
+
+    fun refreshMeshPermissions() {
+        val app = getApplication<Application>()
+        _meshState.update {
+            it.copy(
+                permissionsGranted = hasBleMeshPermissions(app),
+                isBatteryOptimizationExempt = MeshForegroundService.isIgnoringBatteryOptimizations(app),
+            )
+        }
+        if (!_uiState.value.isRfSilent) {
+            runCatching { MeshForegroundService.syncWithRfState(app) }
+        }
+    }
+
+    fun computeSasForPeer(publicKeyHex: String): String? {
+        return meshRepo?.shortAuthStringForPeer(publicKeyHex)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun triggerHapticPulse(durationMs: Long) {
+        runCatching {
+            val app = getApplication<Application>()
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                (app.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+            } else {
+                app.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+            if (vibrator?.hasVibrator() == true) {
+                vibrator.vibrate(VibrationEffect.createOneShot(durationMs, VibrationEffect.DEFAULT_AMPLITUDE))
+            }
+        }
+    }
+
+    fun toggleNightRed() {
+        val next = !_uiState.value.nightRedMode
+        prefs.setNightRedMode(next)
+        _uiState.update {
+            it.copy(
+                nightRedMode = next,
+                suggestNightRedLowLight = false,
+            )
+        }
+        refreshNavMapPack()
+    }
+
+    fun dismissNightRedSuggestion() {
+        _uiState.update { it.copy(suggestNightRedLowLight = false) }
+    }
+
+    fun selectPowerProfile(profile: PowerProfile) {
+        powerProfileExplicitlyOverridden = true
+        prefs.setPowerProfile(profile)
+        _uiState.update { it.copy(powerProfile = profile) }
+        observeGnssHal(profile)
+        if (profile == PowerProfile.SURVIVAL) {
+            appScope.launch { agent.shutdown() }
+            _uiState.update {
+                it.copy(modelBannerMessage = "Survival profile active: Gemma 4 unloaded to conserve battery.")
+            }
+        }
+    }
+
+    // --- Phase 5: Passive RF, Survival Vault, Dead Reckoning, Check-In & Thermal Observers ---
+
+    private fun observePhase5Telemetry() {
+        rfIntelRepo?.let { repo ->
+            viewModelScope.launch {
+                runCatching {
+                    repo.observeObservations().collect { list ->
+                        val visible = if (_uiState.value.isDuressMode) emptyList() else list
+                        _intelState.update { it.copy(rfObservations = visible) }
+                    }
+                }
+            }
+            viewModelScope.launch {
+                runCatching {
+                    repo.rssiHistory.collect { hist ->
+                        _intelState.update { it.copy(rssiHistory = hist) }
+                    }
+                }
+            }
+        }
+
+        manualVaultRepo?.let { vault ->
+            viewModelScope.launch {
+                var wasIndexing = false
+                vault.progress.collect { prog ->
+                    _intelState.update { it.copy(vaultProgress = prog) }
+                    if (wasIndexing && !prog.isIndexing) {
+                        refreshVaultFiles()
+                    }
+                    wasIndexing = prog.isIndexing
+                }
+            }
+            refreshVaultFiles()
+        }
+
+        viewModelScope.launch {
+            checkInTimerManager.state.collect { timerState ->
+                _intelState.update { it.copy(checkInState = timerState) }
+            }
+        }
+
+        viewModelScope.launch {
+            runCatching {
+                stepHal.observeSteps()
+                    .catch { emit(HalResult.Error(it)) }
+                    .collect { res ->
+                        if (res is HalResult.Ok) {
+                            val gnssStaleOrLost = latestGnss == null || (latestGnss?.fixAgeSeconds() ?: 999L) > 10L
+                            if (gnssStaleOrLost) {
+                                val heading = latestCompass?.trueDeg ?: _uiState.value.telemetry.headingDeg ?: 0.0
+                                val drFix = deadReckoningIntegrator.advanceOneStep(
+                                    headingDeg = heading,
+                                    overrideStrideMeters = _intelState.value.strideMeters.toDouble(),
+                                )
+                                if (drFix != null) {
+                                    _intelState.update {
+                                        it.copy(
+                                            deadReckoningSteps = drFix.stepCountSinceFix,
+                                            deadReckoningDistanceM = drFix.distanceDrMeters,
+                                        )
+                                    }
+                                    _uiState.update { shell ->
+                                        val updatedTel = shell.telemetry.copy(
+                                            latitude = drFix.latitude,
+                                            longitude = drFix.longitude,
+                                            accuracyMeters = drFix.estimatedErrorMeters.toFloat(),
+                                            mode = TelemetryMode.ESTIMATED,
+                                        )
+                                        _navState.update { it.copy(telemetry = updatedTel) }
+                                        shell.copy(telemetry = updatedTel)
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+
+        viewModelScope.launch {
+            runCatching {
+                powerThermalHal.observePowerAndThermal().collect { status ->
+                    _uiState.update {
+                        it.copy(
+                            batteryPct = status.batteryPct,
+                            estimatedDrainPctPerHour = status.drainPctPerHour,
+                        )
+                    }
+                    if (!powerProfileExplicitlyOverridden && !status.isCharging) {
+                        val targetProfile = autoProfileForBattery(status.batteryPct)
+                        if (targetProfile != _uiState.value.powerProfile) {
+                            _uiState.update { it.copy(powerProfile = targetProfile) }
+                            observeGnssHal(targetProfile)
+                            if (targetProfile == PowerProfile.SURVIVAL) {
+                                appScope.launch { agent.shutdown() }
+                                _uiState.update {
+                                    it.copy(modelBannerMessage = "Auto-Survival (<15%): Gemma 4 unloaded to save battery.")
+                                }
+                            }
+                        }
+                    }
+                    if (status.thermalSevere && !thermalDowngradeTriggered) {
+                        val readyState = _uiState.value.llmState as? LlmEngineState.Ready
+                        if (readyState != null && readyState.backend == InferenceBackend.GPU) {
+                            thermalDowngradeTriggered = true
+                            val modelPath = provisioningRepo.resolveModelFile(_uiState.value.deviceTier).absolutePath
+                            val cachePath = runCatching { getApplication<Application>().cacheDir.absolutePath }.getOrNull()
+                            appScope.launch {
+                                agent.shutdown()
+                                agent.initialize(
+                                    modelPath = modelPath,
+                                    preferredBackend = InferenceBackend.CPU,
+                                    thinkingTokenBudget = 128,
+                                    cacheDir = cachePath,
+                                )
+                            }
+                            _uiState.update {
+                                it.copy(modelBannerMessage = "Thermal throttling (SEVERE): downgraded AI to CPU.")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun refreshSolarTimesFromCurrentCoords() {
+        val tel = _uiState.value.telemetry
+        val lat = latestGnss?.latitude ?: tel.latitude ?: return
+        val lon = latestGnss?.longitude ?: tel.longitude ?: return
+        val solar = runCatching { SolarEphemeris.calculate(lat, lon) }.getOrNull()
+        _intelState.update { it.copy(solarTimes = solar) }
+    }
+
+    fun selectIntelTab(tab: IntelSubTab) {
+        _intelState.update { it.copy(selectedTab = tab) }
+        if (tab == IntelSubTab.VAULT) refreshVaultFiles()
+        if (tab == IntelSubTab.FIELD_TOOLS) refreshSolarTimesFromCurrentCoords()
+    }
+
+    fun triggerRfScan(types: List<String>) {
+        if (_intelState.value.isScanningRf) return
+        viewModelScope.launch {
+            _intelState.update { it.copy(isScanningRf = true, rfScanMessage = null) }
+            when (val outcome = hardwareBridge.scanLocalRfOsint(durationSeconds = 4, types = types)) {
+                is ToolExecutionOutcome.Success -> {
+                    val count = outcome.data.optInt("count", 0)
+                    val note = outcome.data.optString("note").takeIf { it.isNotBlank() }
+                    _intelState.update {
+                        it.copy(
+                            isScanningRf = false,
+                            rfScanMessage = note ?: "Scan complete: $count observation${if (count == 1) "" else "s"} logged.",
+                        )
+                    }
+                }
+                is ToolExecutionOutcome.Failure -> {
+                    _intelState.update {
+                        it.copy(
+                            isScanningRf = false,
+                            rfScanMessage = listOfNotNull(outcome.message, outcome.fixAction).joinToString(" "),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun setRfRetentionHours(hours: Int) {
+        prefs.setRfRetentionHours(hours)
+        _intelState.update { it.copy(rfRetentionHours = hours) }
+        val cutoff = System.currentTimeMillis() - hours * 3_600_000L
+        viewModelScope.launch {
+            rfIntelRepo?.purgeOlderThan(cutoff)
+        }
+    }
+
+    fun clearRfHistory() {
+        viewModelScope.launch {
+            rfIntelRepo?.clearAll()
+            _intelState.update { it.copy(rfScanMessage = "RF observation history cleared.") }
+        }
+    }
+
+    fun refreshVaultFiles() {
+        val vault = manualVaultRepo ?: return
+        viewModelScope.launch {
+            val files = vault.listManualFiles()
+            _intelState.update { it.copy(vaultFiles = files) }
+        }
+    }
+
+    fun reindexVault() {
+        val vault = manualVaultRepo ?: return
+        val app = getApplication<Application>()
+        VaultIndexForegroundService.startIndexing(app)
+        viewModelScope.launch {
+            delay(250L)
+            if (!vault.progress.value.isIndexing) {
+                vault.indexAllManuals()
+            }
+            refreshVaultFiles()
+        }
+    }
+
+    fun updateVaultSearchQuery(query: String) {
+        _intelState.update { it.copy(vaultSearchQuery = query) }
+        val vault = manualVaultRepo ?: return
+        if (query.isBlank()) {
+            _intelState.update { it.copy(vaultSearchHits = emptyList()) }
+            return
+        }
+        viewModelScope.launch {
+            val hits = vault.searchManuals(query, topK = 5).getOrDefault(emptyList())
+            _intelState.update { it.copy(vaultSearchHits = hits) }
+        }
+    }
+
+    fun deleteManualFile(fileName: String) {
+        val vault = manualVaultRepo ?: return
+        viewModelScope.launch {
+            vault.deleteManual(fileName)
+            refreshVaultFiles()
+            refreshProvisioningAssets()
+        }
+    }
+
+    fun startCheckInTimer(intervalMinutes: Int) {
+        _intelState.update { it.copy(checkInIntervalMin = intervalMinutes) }
+        checkInTimerManager.startOrReset(intervalMinutes)
+    }
+
+    fun confirmCheckInOk() {
+        checkInTimerManager.confirmOkAndDisarm()
+    }
+
+    fun updateStrideMeters(stride: Float) {
+        val clamped = stride.coerceIn(0.45f, 1.10f)
+        prefs.setStrideMeters(clamped)
+        _intelState.update { it.copy(strideMeters = clamped) }
+    }
+
+    // --- Phase 6 Hardening: Morse Beacon, GPX Export/Import, Security/Duress, & Panic Wipe ---
+
+    fun startMorseBeacon(text: String, useTorch: Boolean) {
+        morseJob?.cancel()
+        _intelState.update { it.copy(isSendingMorse = true, morseLightOn = false) }
+        morseJob = viewModelScope.launch {
+            morseController.streamMorse(text = text, useFlashlight = useTorch)
+                .collect { lit ->
+                    _intelState.update { it.copy(morseLightOn = lit) }
+                }
+            _intelState.update { it.copy(isSendingMorse = false, morseLightOn = false) }
+        }
+    }
+
+    fun stopMorseBeacon() {
+        morseJob?.cancel()
+        morseJob = null
+        morseController.setTorchSafely(false)
+        _intelState.update { it.copy(isSendingMorse = false, morseLightOn = false) }
+    }
+
+    fun exportGpxString(): String {
+        val nav = _navState.value
+        return GpxCodec.exportGpx(nav.waypoints, nav.trackPoints)
+    }
+
+    fun importGpxXml(xml: String) {
+        val repo = offlineMapRepo ?: return
+        val wps = GpxCodec.importWaypoints(xml).getOrNull().orEmpty()
+        if (wps.isEmpty()) return
+        viewModelScope.launch {
+            wps.forEach { wp ->
+                repo.addWaypoint(name = wp.name, note = wp.note, lat = wp.lat, lon = wp.lon)
+            }
+        }
+    }
+
+    fun toggleFlagSecure() {
+        val next = !_uiState.value.flagSecureEnabled
+        prefs.setFlagSecureEnabled(next)
+        _uiState.update { it.copy(flagSecureEnabled = next) }
+    }
+
+    fun configureLockPins(normalPin: String, duressPin: String?) {
+        SecurityHardeningManager.configurePins(prefs, normalPin, duressPin)
+        _uiState.update {
+            it.copy(
+                hasLockPinConfigured = true,
+                isLockedWithPin = false,
+                isDuressMode = false,
+                pinUnlockError = null,
+            )
+        }
+    }
+
+    fun clearLockPins() {
+        SecurityHardeningManager.clearPins(prefs)
+        _uiState.update {
+            it.copy(
+                hasLockPinConfigured = false,
+                isLockedWithPin = false,
+                isDuressMode = false,
+                pinUnlockError = null,
+            )
+        }
+    }
+
+    fun unlockWithPin(candidate: String) {
+        when (SecurityHardeningManager.evaluateUnlock(prefs, candidate)) {
+            PinUnlockOutcome.NORMAL -> {
+                _uiState.update {
+                    it.copy(isLockedWithPin = false, isDuressMode = false, pinUnlockError = null)
+                }
+            }
+            PinUnlockOutcome.DURESS -> {
+                _uiState.update {
+                    it.copy(
+                        isLockedWithPin = false,
+                        isDuressMode = true,
+                        pinUnlockError = null,
+                        chatItems = emptyList(),
+                    )
+                }
+                _navState.update { it.copy(waypoints = emptyList(), trackPoints = emptyList()) }
+                _meshState.update { it.copy(messages = emptyList()) }
+                _intelState.update { it.copy(rfObservations = emptyList()) }
+            }
+            PinUnlockOutcome.INVALID -> {
+                _uiState.update { it.copy(pinUnlockError = "Invalid PIN") }
+            }
+        }
+    }
+
+    fun executePanicWipe(wipeModelsAndMaps: Boolean, onWipeComplete: () -> Unit) {
+        viewModelScope.launch {
+            stopMorseBeacon()
+            sosStateMachine.cancelOrStop()
+            SecurityHardeningManager.executePanicWipe(
+                context = getApplication(),
+                prefs = prefs,
+                provisioningRepo = provisioningRepo,
+                wipeProvisionedModelsAndMaps = wipeModelsAndMaps,
+                beforeDeleteHook = { agent.shutdown() },
+            )
+            _uiState.value = buildInitialState(getApplication())
+            _navState.value = NavUiState()
+            _meshState.value = MeshUiState()
+            _intelState.value = IntelUiState()
+            onWipeComplete()
+        }
+    }
+
+    fun updateComposerText(text: String) {
+        _uiState.update { it.copy(composerText = text) }
+    }
+
+    fun attachImage(bytes: ByteArray?) {
+        _uiState.update { it.copy(pendingImageBytes = bytes) }
+    }
+
+    fun appendVoiceTranscript(transcript: String) {
+        _uiState.update { state ->
+            val combined = listOf(state.composerText.trim(), transcript.trim())
+                .filter { it.isNotEmpty() }
+                .joinToString(" ")
+            state.copy(composerText = combined, isVoiceListening = false)
+        }
+    }
+
+    fun setVoiceListening(listening: Boolean) {
+        _uiState.update { it.copy(isVoiceListening = listening) }
+    }
+
+    fun verifyAssetSha256(assetId: String) {
+        viewModelScope.launch {
+            _uiState.update { state ->
+                state.copy(
+                    provisioningAssets = state.provisioningAssets.map { item ->
+                        if (item.id == assetId) item.copy(isHashing = true) else item
+                    },
+                )
+            }
+            val result = provisioningRepo.computeSha256(assetId, _uiState.value.deviceTier)
+            result.onSuccess { sha ->
+                cachedHashes[assetId] = sha
+            }
+            val refreshed = provisioningRepo.scanAssets(_uiState.value.deviceTier, cachedHashes)
+            _uiState.update { it.copy(provisioningAssets = refreshed) }
+        }
+    }
+
+    fun importAssetFromUri(assetId: String, uri: Uri) {
+        viewModelScope.launch {
+            provisioningRepo.importFromUri(assetId, uri, _uiState.value.deviceTier)
+            refreshProvisioningAssets()
+            refreshNavMapPack()
+            if (assetId == ProvisioningRepository.ASSET_LLM_MODEL) {
+                autoInitializeModelIfReady()
+            } else if (assetId == ProvisioningRepository.ASSET_MANUALS) {
+                reindexVault()
+            }
+        }
+    }
+
+    fun sendQuickPrompt(prompt: String) {
+        submitUserMessage(prompt)
+    }
+
+    fun submitCurrentComposer() {
+        val text = _uiState.value.composerText.trim()
+        val img = _uiState.value.pendingImageBytes
+        if (text.isEmpty() && img == null) return
+        val effectivePrompt = text.ifEmpty {
+            "Identify this image in a survival context (plant, wound, or gauge). Include safety caveats."
+        }
+        _uiState.update { it.copy(composerText = "", pendingImageBytes = null) }
+        submitUserMessage(effectivePrompt, img)
+    }
+
+    fun submitUserMessage(prompt: String, imageBytes: ByteArray? = null) {
+        if (activeTurnJob?.isActive == true) return
+
+        val userItem = ChatItem.UserMessage(
+            id = "u_${UUID.randomUUID()}",
+            text = prompt,
+            hasImageAttachment = imageBytes != null,
+        )
+        val assistantId = "a_${UUID.randomUUID()}"
+        val hadImage = imageBytes != null
+
+        _uiState.update {
+            it.copy(
+                chatItems = it.chatItems + userItem + ChatItem.AssistantMessage(
+                    id = assistantId,
+                    text = "",
+                    isStreaming = true,
+                    isThinking = true,
+                ),
+            )
+        }
+
+        if (_uiState.value.llmState !is LlmEngineState.Ready) {
+            val missingReason = (_uiState.value.llmState as? LlmEngineState.Failed)?.message
+                ?: "Gemma 4 is not loaded yet. Open Provisioning Checklist or wait for initialization."
+            _uiState.update { state ->
+                state.copy(
+                    chatItems = state.chatItems.map { item ->
+                        if (item.id == assistantId) {
+                            ChatItem.AssistantMessage(
+                                id = assistantId,
+                                text = "",
+                                isStreaming = false,
+                                isThinking = false,
+                                errorMessage = missingReason,
+                                fixAction = "Open Provisioning",
+                            )
+                        } else {
+                            item
+                        }
+                    },
+                )
+            }
+            return
+        }
+
+        activeTurnJob = viewModelScope.launch {
+            val collectedCitations = mutableListOf<RagCitation>()
+            var currentToolCardId: String? = null
+            var thinkingTimerJob: Job? = null
+            val startedThinkingMs = System.currentTimeMillis()
+
+            thinkingTimerJob = launch {
+                while (true) {
+                    delay(200)
+                    val elapsed = (System.currentTimeMillis() - startedThinkingMs) / 1000f
+                    updateAssistant(assistantId) { msg ->
+                        if (msg.isThinking) msg.copy(thinkingElapsedSec = elapsed) else msg
+                    }
+                }
+            }
+
+            try {
+                agent.runTurn(prompt, imageBytes).collect { event ->
+                    when (event) {
+                        is AgentTurnEvent.ThinkingDelta -> {
+                            updateAssistant(assistantId) { msg ->
+                                msg.copy(
+                                    isThinking = true,
+                                    thinkingElapsedSec = event.elapsedMs / 1000f,
+                                )
+                            }
+                        }
+
+                        is AgentTurnEvent.TextDelta -> {
+                            thinkingTimerJob.cancel()
+                            updateAssistant(assistantId) { msg ->
+                                msg.copy(
+                                    isThinking = false,
+                                    text = msg.text + event.text,
+                                )
+                            }
+                        }
+
+                        is AgentTurnEvent.ToolStarted -> {
+                            val cardId = "tc_${UUID.randomUUID()}"
+                            currentToolCardId = cardId
+                            val card = ChatItem.ToolCard(
+                                id = cardId,
+                                call = GlassBoxToolCall(
+                                    id = cardId,
+                                    toolName = event.toolName,
+                                    argsJson = event.argsJson,
+                                    summary = "Executing ${event.toolName}…",
+                                ),
+                            )
+                            insertToolCardBeforeAssistant(assistantId, card)
+                        }
+
+                        is AgentTurnEvent.ToolFinished -> {
+                            val cardId = currentToolCardId
+                            val rec = event.record
+                            if (rec.toolName == "search_manuals" && rec.ok) {
+                                collectedCitations.addAll(parseCitations(rec.resultJson))
+                            }
+                            val summary = summarizeToolResult(rec.toolName, rec.ok, rec.errorCode, rec.resultJson)
+                            if (cardId != null) {
+                                _uiState.update { state ->
+                                    state.copy(
+                                        chatItems = state.chatItems.map { item ->
+                                            if (item is ChatItem.ToolCard && item.id == cardId) {
+                                                item.copy(
+                                                    call = item.call.copy(
+                                                        resultJson = rec.resultJson,
+                                                        summary = summary,
+                                                        latencyMs = rec.latencyMs,
+                                                        isComplete = true,
+                                                        ok = rec.ok,
+                                                        errorCode = rec.errorCode,
+                                                        fixAction = rec.fixAction,
+                                                    ),
+                                                )
+                                            } else {
+                                                item
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                        }
+
+                        is AgentTurnEvent.ToolLoopStopped -> {
+                            updateAssistant(assistantId) { msg ->
+                                msg.copy(
+                                    isThinking = false,
+                                    text = listOf(msg.text.trim(), event.reason)
+                                        .filter { it.isNotEmpty() }
+                                        .joinToString("\n\n"),
+                                )
+                            }
+                        }
+
+                        is AgentTurnEvent.Completed -> {
+                            thinkingTimerJob.cancel()
+                            val backend = (_uiState.value.llmState as? LlmEngineState.Ready)?.backend
+                            val finalMsgText = event.fullText.ifBlank {
+                                (_uiState.value.chatItems.find { it.id == assistantId } as? ChatItem.AssistantMessage)?.text.orEmpty()
+                            }
+                            val needsUnverifiedVaultTag = needsVaultVerificationTag(finalMsgText, collectedCitations)
+                            updateAssistant(assistantId) { msg ->
+                                msg.copy(
+                                    text = finalMsgText,
+                                    isStreaming = false,
+                                    isThinking = false,
+                                    tokensPerSec = event.tokensPerSec,
+                                    backendUsed = backend,
+                                    citations = collectedCitations.distinct(),
+                                    showUnverifiedVaultTag = needsUnverifiedVaultTag,
+                                    showPlantCaveat = hadImage,
+                                )
+                            }
+                        }
+
+                        is AgentTurnEvent.Failed -> {
+                            thinkingTimerJob.cancel()
+                            updateAssistant(assistantId) { msg ->
+                                msg.copy(
+                                    isStreaming = false,
+                                    isThinking = false,
+                                    errorMessage = event.message,
+                                )
+                            }
+                        }
+                    }
+                }
+            } finally {
+                thinkingTimerJob.cancel()
+            }
+        }
+    }
+
+    fun stopGeneration() {
+        viewModelScope.launch {
+            agent.stopGeneration()
+            activeTurnJob?.cancel()
+            _uiState.update { state ->
+                state.copy(
+                    chatItems = state.chatItems.map { item ->
+                        if (item is ChatItem.AssistantMessage && item.isStreaming) {
+                            item.copy(isStreaming = false, isThinking = false)
+                        } else {
+                            item
+                        }
+                    },
+                )
+            }
+        }
+    }
+
+    private suspend fun requestUserTransmitConfirmation(
+        channel: String,
+        text: String,
+        priority: String,
+    ): Boolean {
+        val deferred = CompletableDeferred<Boolean>()
+        _uiState.update {
+            it.copy(
+                pendingTransmitConfirmation = PendingTransmitConfirmation(
+                    channel = channel,
+                    text = text,
+                    priority = priority,
+                    onDecision = { approved ->
+                        _uiState.update { state -> state.copy(pendingTransmitConfirmation = null) }
+                        deferred.complete(approved)
+                    },
+                ),
+            )
+        }
+        return deferred.await()
+    }
+
+    private fun updateAssistant(
+        assistantId: String,
+        transform: (ChatItem.AssistantMessage) -> ChatItem.AssistantMessage,
+    ) {
+        _uiState.update { state ->
+            state.copy(
+                chatItems = state.chatItems.map { item ->
+                    if (item is ChatItem.AssistantMessage && item.id == assistantId) {
+                        transform(item)
+                    } else {
+                        item
+                    }
+                },
+            )
+        }
+    }
+
+    private fun insertToolCardBeforeAssistant(assistantId: String, card: ChatItem.ToolCard) {
+        _uiState.update { state ->
+            val mutable = state.chatItems.toMutableList()
+            val idx = mutable.indexOfFirst { it.id == assistantId }
+            if (idx >= 0) {
+                mutable.add(idx, card)
+            } else {
+                mutable.add(card)
+            }
+            state.copy(chatItems = mutable)
+        }
+    }
+
+    private fun summarizeToolResult(
+        toolName: String,
+        ok: Boolean,
+        errorCode: String?,
+        resultJson: String,
+    ): String {
+        if (!ok) return "Error: ${errorCode ?: "failed"}"
+        return runCatching {
+            val root = JSONObject(resultJson)
+            val data = root.optJSONObject("data") ?: return@runCatching "OK"
+            when (toolName) {
+                "get_compass_heading" ->
+                    "${data.optInt("heading_deg")}° ${data.optString("cardinal")}"
+                "get_device_telemetry" ->
+                    "Sats ${data.optInt("sats_used")}/${data.optInt("sats_view")} • ${data.optInt("battery_pct")}%"
+                "query_offline_map" -> {
+                    val count = data.optJSONArray("results")?.length() ?: 0
+                    "$count result${if (count == 1) "" else "s"}"
+                }
+                "record_waypoint" ->
+                    "Saved ${data.optString("name", "WP")}"
+                "search_manuals" -> {
+                    val count = data.optJSONArray("citations")?.length() ?: 0
+                    "$count citation${if (count == 1) "" else "s"}"
+                }
+                "scan_local_rf_osint" -> {
+                    val count = data.optInt("count", 0)
+                    "$count emitter${if (count == 1) "" else "s"}"
+                }
+                "get_sun_times" ->
+                    "Rise ${data.optString("sunrise_local", "--")} / Set ${data.optString("sunset_local", "--")}"
+                else -> "OK"
+            }
+        }.getOrDefault("OK")
+    }
+
+    private fun parseCitations(resultJson: String): List<RagCitation> {
+        return runCatching {
+            val root = JSONObject(resultJson)
+            val arr = root.optJSONObject("data")?.optJSONArray("citations") ?: return@runCatching emptyList()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    add(
+                        RagCitation(
+                            source = obj.optString("source", "Vault"),
+                            section = obj.optString("section", ""),
+                            page = obj.optInt("page", 0),
+                        ),
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun needsVaultVerificationTag(text: String, citations: List<RagCitation>): Boolean {
+        if (citations.isNotEmpty() || text.isBlank()) return false
+        val lower = text.lowercase()
+        val sensitiveTerms = listOf(
+            "wound", "bleed", "tourniquet", "burn", "hypothermia",
+            "plant", "berry", "mushroom", "edible", "forag", "boil", "bleach", "dosage",
+        )
+        return sensitiveTerms.any { it in lower }
+    }
+
+    private fun registerAmbientLightIfAvailable() {
+        lightSensor?.let { sensor ->
+            sensorManager?.registerListener(this, sensor, SensorManager.SENSOR_DELAY_UI)
+        }
+    }
+
+    override fun onSensorChanged(event: SensorEvent?) {
+        if (event?.sensor?.type == Sensor.TYPE_LIGHT) {
+            val lux = event.values.firstOrNull() ?: return
+            if (lux < 5f && !_uiState.value.nightRedMode && !lowLightPromptShown) {
+                lowLightPromptShown = true
+                _uiState.update { it.copy(suggestNightRedLowLight = true) }
+            }
+        }
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+
+    override fun onCleared() {
+        super.onCleared()
+        gnssObserverJob?.cancel()
+        morseJob?.cancel()
+        morseController.setTorchSafely(false)
+        sensorManager?.unregisterListener(this)
+        // Shutdown must run on application scope so viewModelScope cancellation does not abort close().
+        appScope.launch {
+            agent.shutdown()
+        }
+    }
+}
