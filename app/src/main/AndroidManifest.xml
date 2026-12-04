@@ -2,14 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!--
-        STRICT OFFLINE GUARANTEE:
-        AEGIS-0 never declares android.permission.INTERNET and explicitly strips any
-        transitive INTERNET permission via tools:node="remove".
-    -->
-    <uses-permission
-        android:name="android.permission.INTERNET"
-        tools:node="remove" />
+    <!-- Used only for user-approved first-time model provisioning and explicit updates. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <!-- GNSS & RF OSINT (cell/Wi-Fi scan correlation require fine location on Android 12+) -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
@@ -84,6 +79,12 @@
 
         <service
             android:name=".data.VaultIndexForegroundService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <service
+            android:name=".data.GemmaDownloadService"
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="dataSync" />

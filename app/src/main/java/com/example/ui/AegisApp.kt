@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.agent.InferenceBackend
 import com.example.agent.LlmEngineState
+import com.example.data.GemmaModelCatalog
 import com.example.mesh.MeshChannel
 import com.example.ui.components.FloatingNavDock
 import com.example.ui.components.GlobalStatusStrip
@@ -85,6 +86,8 @@ fun AegisApp(
         onRefreshProvisioning = viewModel::refreshProvisioningAssets,
         onVerifySha256 = viewModel::verifyAssetSha256,
         onPickAssetUri = viewModel::importAssetFromUri,
+        onStartModelDownload = viewModel::startModelDownload,
+        onPauseModelDownload = viewModel::pauseModelDownload,
         onComposerChanged = viewModel::updateComposerText,
         onSubmitMessage = viewModel::submitCurrentComposer,
         onQuickChipClick = viewModel::sendQuickPrompt,
@@ -157,6 +160,8 @@ fun AegisShellContent(
     onRefreshProvisioning: () -> Unit,
     onVerifySha256: (String) -> Unit,
     onPickAssetUri: (String, android.net.Uri) -> Unit,
+    onStartModelDownload: (String, Boolean) -> Unit = { _, _ -> },
+    onPauseModelDownload: () -> Unit = {},
     onComposerChanged: (String) -> Unit,
     onSubmitMessage: () -> Unit,
     onQuickChipClick: (String) -> Unit,
@@ -336,6 +341,12 @@ fun AegisShellContent(
                 onRefresh = onRefreshProvisioning,
                 onVerifySha256 = onVerifySha256,
                 onPickAssetUri = onPickAssetUri,
+                downloadStatus = state.modelDownloadStatus,
+                recommendedModel = GemmaModelCatalog.byId(state.recommendedModelId.orEmpty()),
+                aiAvailable = state.deviceTier.llmSupported,
+                availableModelStorageBytes = state.availableModelStorageBytes,
+                onStartModelDownload = onStartModelDownload,
+                onPauseModelDownload = onPauseModelDownload,
             )
         }
 

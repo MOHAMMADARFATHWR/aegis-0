@@ -1,16 +1,18 @@
 # AEGIS-0 Offline Provisioning & Field Operations Guide
 
-AEGIS-0 (`com.aistudio.aegis0.k9xmqt`) operates **100% offline** with `android.permission.INTERNET` stripped at the manifest level (`tools:node="remove"`). All maps, survival manuals, RF lookup databases, and Gemma 4 weights are provisioned once onto app-specific external storage or imported via Android's Storage Access Framework (SAF).
+AEGIS-0 is **offline-first**. Internet access is used only after the user approves a one-time Gemma download (or a future explicit model update); inference, maps, navigation, manuals, mesh and emergency tools work locally. Gemma is downloaded into internal app storage, resumes after interruption, and is promoted to the usable model filename only after exact-size, SHA-256 and LiteRT-LM header verification. A successful install needs no later network access.
 
 ---
 
 ## 1. Storage Layout & RAM Tier Selection
 
-Base directory on device:
+App-specific external storage holds maps, intelligence data and manuals. The model is kept in internal app-private storage:
 ```text
+/data/user/0/com.aistudio.aegis0.k9xmqt/files/models/
+├── gemma-4-E2B-it.litertlm      (recommended for most mid-range devices)
+└── gemma-4-E4B-it.litertlm      (high-memory devices)
+
 /sdcard/Android/data/com.aistudio.aegis0.k9xmqt/files/
-├── models/
-│   └── gemma-4-E4B-it.litertlm   (or gemma-4-E2B-it.litertlm)
 ├── maps/
 │   └── region.pmtiles            (PMTiles v3 vector map archive)
 ├── intel/
@@ -22,13 +24,19 @@ Base directory on device:
 
 | Device RAM Tier | Condition | Recommended Model | Default Inference Backend |
 | :--- | :--- | :--- | :--- |
-| **Tier A (`>= 8 GB` RAM)** | Flagship / Mid-High | `gemma-4-E4B-it.litertlm` (~3.65 GB) | GPU (`Conserve` drops to CPU) |
+| **Tier A (`>= 8 GB` RAM)** | Flagship / Mid-High | E4B only when runtime memory and thermal headroom permit; otherwise E2B | GPU (`Conserve` drops to CPU) |
 | **Tier B (`6 GB` RAM)** | Mid-range | `gemma-4-E2B-it.litertlm` (~2.58 GB) | GPU (`Conserve` drops to CPU) |
 | **Tier C (`< 6 GB` RAM)** | Entry / Low-RAM | Non-AI degraded mode | Model auto-init disabled to avoid OOM; Maps, Compass, Mesh, RF Scanner, Morse, GPX, and Manual FTS remain active |
 
 ---
 
-## 2. Provisioning via ADB or File Picker (SAF)
+## 2. One-time Gemma download and local assets
+
+Open **Status Strip -> Provisioning Checklist -> Choose model & download**. Review the suggested model and size, then confirm. Wi-Fi is the default; mobile data is used only if explicitly selected. Android may ask to allow a progress notification. Pause and resume preserve the partial download. The app verifies the pinned artifact's exact size, SHA-256 and `LITERTLM` header before making it available to the inference engine.
+
+The model catalog is revision-pinned to the upstream LiteRT Community Gemma 4 E2B/E4B bundles. Gemma model terms apply. Downloads are optional; the rest of AEGIS-0 remains available if the download is skipped or fails.
+
+Provision maps, intelligence data and manuals via the file picker or USB:
 
 You can load files either inside the app (**Status Strip -> Provisioning Checklist -> Pick File**) or over USB before deployment:
 
@@ -38,16 +46,13 @@ BASE="/sdcard/Android/data/$PKG/files"
 
 adb shell mkdir -p "$BASE/models" "$BASE/maps" "$BASE/intel" "$BASE/manuals"
 
-# 1. On-device Gemma 4 model (Tier A example; substitute gemma-4-E2B-it.litertlm for 6 GB devices)
-adb push gemma-4-E4B-it.litertlm "$BASE/models/gemma-4-E4B-it.litertlm"
-
-# 2. Offline vector map pack (Protomaps PMTiles v3)
+# 1. Offline vector map pack (Protomaps PMTiles v3)
 adb push region.pmtiles "$BASE/maps/region.pmtiles"
 
-# 3. Unified POI R-Tree + IEEE OUI + OpenCelliD database
+# 2. Unified POI R-Tree + IEEE OUI + OpenCelliD database
 adb push aegis_intel.db "$BASE/intel/aegis_intel.db"
 
-# 4. Survival manuals (uncompressed PDF text streams / ZIM / TXT)
+# 3. Survival manuals (uncompressed PDF text streams / ZIM / TXT)
 adb push FM21-76.pdf "$BASE/manuals/FM21-76.pdf"
 ```
 

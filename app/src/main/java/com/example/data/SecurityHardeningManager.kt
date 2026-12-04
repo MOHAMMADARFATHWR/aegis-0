@@ -95,6 +95,7 @@ object SecurityHardeningManager {
         runCatching { beforeDeleteHook() }
         runCatching { context.stopService(Intent(context, MeshForegroundService::class.java)) }
         runCatching { context.stopService(Intent(context, VaultIndexForegroundService::class.java)) }
+        runCatching { context.stopService(Intent(context, GemmaDownloadService::class.java)) }
 
         runCatching { AegisDatabase.wipeAll(context) }
         runCatching { MeshCrypto.wipeIdentity(context) }
@@ -113,6 +114,7 @@ object SecurityHardeningManager {
             listOf("models", "maps", "intel", "manuals").forEach { sub ->
                 runCatching { File(base, sub).deleteRecursively() }
             }
+            runCatching { provisioningRepo.modelDirectory().deleteRecursively() }
         }
     }
 }

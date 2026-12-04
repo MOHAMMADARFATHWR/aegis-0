@@ -3,6 +3,7 @@ package com.example.ui.state
 import com.example.agent.DeviceTier
 import com.example.agent.InferenceBackend
 import com.example.agent.LlmEngineState
+import com.example.data.ModelDownloadStatus
 
 enum class AegisDestination(val label: String) {
     COMMAND("Command"),
@@ -162,6 +163,9 @@ data class AegisShellState(
     val availableRamMb: Long = 0L,
     val llmState: LlmEngineState = LlmEngineState.Unloaded,
     val modelBannerMessage: String? = null,
+    val modelDownloadStatus: ModelDownloadStatus = ModelDownloadStatus(),
+    val recommendedModelId: String? = null,
+    val availableModelStorageBytes: Long = 0L,
     val telemetry: TelemetrySnapshot = TelemetrySnapshot(),
     val meshPeerCount: Int = 0,
     val chatItems: List<ChatItem> = emptyList(),

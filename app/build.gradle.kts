@@ -126,7 +126,7 @@ dependencies {
   implementation(libs.play.services.nearby)
   implementation(libs.tink.android)
 
-  // Cloud / network libraries deliberately disabled for AEGIS-0 zero-internet guarantee:
+  // Cloud inference libraries remain disabled. Networking is used only by the explicit model downloader.
   // implementation(libs.coil.compose)
   // implementation(libs.converter.moshi)
   // implementation(libs.firebase.ai)

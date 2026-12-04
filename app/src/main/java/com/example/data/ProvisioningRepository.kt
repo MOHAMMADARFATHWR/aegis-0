@@ -24,8 +24,10 @@ class ProvisioningRepository(private val context: Context) {
         }
     }
 
+    fun modelDirectory(): File = File(context.filesDir, "models").apply { mkdirs() }
+
     fun resolveModelFile(tier: DeviceTier): File {
-        val modelsDir = File(baseAssetDir(), "models")
+        val modelsDir = modelDirectory()
         val preferred = File(modelsDir, recommendedModelFileName(tier))
         if (preferred.exists()) return preferred
         val fallback = File(modelsDir, "gemma-4-E2B-it.litertlm")
@@ -40,9 +42,9 @@ class ProvisioningRepository(private val context: Context) {
         val pkg = runCatching { context.packageName }.getOrDefault("com.aistudio.aegis0.k9xmqt")
         val adbBase = "/sdcard/Android/data/$pkg/files"
 
-        val modelFileName = recommendedModelFileName(tier)
-        val modelRel = "models/$modelFileName"
         val modelFile = resolveModelFile(tier)
+        val modelFileName = modelFile.name
+        val actualModelRel = "models/${modelFile.name}"
 
         val mapRel = "maps/region.pmtiles"
         val mapFile = File(base, mapRel)
@@ -60,7 +62,7 @@ class ProvisioningRepository(private val context: Context) {
             buildItem(
                 id = ASSET_LLM_MODEL,
                 title = "Gemma 4 Model ($modelFileName)",
-                relativePath = modelRel,
+                relativePath = actualModelRel,
                 file = modelFile,
                 adbPushCommand = "adb push $modelFileName $adbBase/$modelRel",
                 requiredForAiOnly = true,
@@ -179,7 +181,7 @@ class ProvisioningRepository(private val context: Context) {
     private fun targetFileForAsset(assetId: String, tier: DeviceTier): File? {
         val base = baseAssetDir()
         return when (assetId) {
-            ASSET_LLM_MODEL -> File(base, "models/${recommendedModelFileName(tier)}")
+            ASSET_LLM_MODEL -> File(modelDirectory(), recommendedModelFileName(tier))
             ASSET_PMTILES_MAP -> File(base, "maps/region.pmtiles")
             ASSET_INTEL_DB -> File(base, "intel/aegis_intel.db")
             ASSET_MANUALS -> {

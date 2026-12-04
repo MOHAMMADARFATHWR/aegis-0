@@ -29,6 +29,9 @@ import com.example.agent.LlmFailureReason
 import com.example.agent.ToolExecutionOutcome
 import com.example.data.AndroidShellPreferences
 import com.example.data.GpxCodec
+import com.example.data.GemmaDownloadService
+import com.example.data.GemmaModelCatalog
+import com.example.data.ModelDownloadStatus
 import com.example.data.ManualVaultRepository
 import com.example.data.OfflineMapRepo
 import com.example.data.PinUnlockOutcome
@@ -155,7 +158,7 @@ class AegisCommandViewModel @JvmOverloads constructor(
         toolRegistry = toolRegistry,
     )
 
-    private val _uiState = MutableStateFlow(buildInitialState(application))
+    private val _uiState = MutableStateFlow(buildInitialState(application).copy(modelDownloadStatus = GemmaDownloadService.status(application)))
     val uiState: StateFlow<AegisShellState> = _uiState.asStateFlow()
 
     private val _navState = MutableStateFlow(
@@ -249,6 +252,7 @@ class AegisCommandViewModel @JvmOverloads constructor(
         observeEngineState()
         refreshSystemReadings()
         refreshProvisioningAssets()
+        observeModelDownload()
         refreshNavMapPack()
         observeCompassHal()
         observeGnssHal(_uiState.value.powerProfile)
@@ -712,6 +716,11 @@ class AegisCommandViewModel @JvmOverloads constructor(
                 modelPath = modelFile.absolutePath,
             )
         }.getOrNull()
+        val thermal = (app.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)
+            ?.currentThermalStatus ?: android.os.PowerManager.THERMAL_STATUS_NONE
+        val recommendation = preFlight?.let {
+            GemmaModelCatalog.recommended(it.deviceTier, it.totalRamMb, it.availableRamMb, thermal)
+        }
         val autoProfile = prefs.getPowerProfile() ?: autoProfileForBattery(battery)
         _uiState.update {
             it.copy(
@@ -719,11 +728,44 @@ class AegisCommandViewModel @JvmOverloads constructor(
                 powerProfile = autoProfile,
                 deviceTier = preFlight?.deviceTier ?: it.deviceTier,
                 availableRamMb = preFlight?.availableRamMb ?: it.availableRamMb,
+                recommendedModelId = recommendation?.id,
+                availableModelStorageBytes = runCatching {
+                    android.os.StatFs(provisioningRepo.modelDirectory().absolutePath).availableBytes
+                }.getOrDefault(0L),
                 telemetry = it.telemetry.copy(
                     barometerAvailable = hardwareBridge.hasBarometer(),
                 ),
             )
         }
+    }
+
+    private fun observeModelDownload() {
+        viewModelScope.launch {
+            var previousState = _uiState.value.modelDownloadStatus.state
+            while (true) {
+                val status = GemmaDownloadService.status(getApplication())
+                _uiState.update { it.copy(modelDownloadStatus = status) }
+                if (status.state == ModelDownloadStatus.COMPLETE && previousState != ModelDownloadStatus.COMPLETE) {
+                    refreshProvisioningAssets()
+                    autoInitializeModelIfReady()
+                }
+                previousState = status.state
+                delay(750L)
+            }
+        }
+    }
+
+    fun startModelDownload(modelId: String, allowMobileData: Boolean) {
+        val spec = GemmaModelCatalog.byId(modelId) ?: return
+        if (!_uiState.value.deviceTier.llmSupported) {
+            _uiState.update { it.copy(modelBannerMessage = "Gemma is unavailable on this memory tier. All offline survival tools remain available.") }
+            return
+        }
+        GemmaDownloadService.start(getApplication(), spec, allowMobileData)
+    }
+
+    fun pauseModelDownload() {
+        GemmaDownloadService.pause(getApplication())
     }
 
     fun refreshProvisioningAssets() {
