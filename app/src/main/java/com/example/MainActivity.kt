@@ -16,6 +16,11 @@ import com.example.ui.theme.AegisTheme
 class MainActivity : ComponentActivity() {
     private val viewModel: AegisCommandViewModel by viewModels()
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_RUNNING_LOW) viewModel.handleMemoryPressure()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()

@@ -3,6 +3,7 @@ package com.example.agent
 import android.app.ActivityManager
 import android.content.Context
 import android.os.PowerManager
+import android.os.Build
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
@@ -42,6 +43,7 @@ enum class LlmFailureReason {
     INIT_ERROR,
     OOM_FALLBACK_FAILED,
     THERMAL_THROTTLED,
+    UNSUPPORTED_ABI,
 }
 
 sealed class LlmEngineState {
@@ -183,6 +185,11 @@ object DeviceCapabilityInspector {
         }
     }
 
+    /** E4B needs substantial runtime headroom beyond the model file itself. */
+    fun shouldUseE4B(totalRamMb: Long, availableRamMb: Long, thermalStatus: Int): Boolean =
+        totalRamMb >= 10_000L && availableRamMb >= 5_500L &&
+            thermalStatus < PowerManager.THERMAL_STATUS_MODERATE
+
     fun inspectPreFlight(
         context: Context,
         modelPath: String,
@@ -197,6 +204,12 @@ object DeviceCapabilityInspector {
         val totalMb = memInfo.totalMem / MB_BYTES
         val availMb = memInfo.availMem / MB_BYTES
         val tier = classifyTier(memInfo.totalMem)
+
+        if (Build.SUPPORTED_ABIS.none { it == "arm64-v8a" }) {
+            return PreFlightReport(false, LlmFailureReason.UNSUPPORTED_ABI,
+                "On-device Gemma requires a compatible arm64 runtime. Offline maps, navigation, mesh, and manuals remain available.",
+                tier, totalMb, availMb)
+        }
 
         if (!tier.llmSupported) {
             return PreFlightReport(
@@ -246,11 +259,12 @@ object DeviceCapabilityInspector {
             )
         }
 
-        if (availMb < minAvailableRamMb) {
+        val adaptiveMinimum = if (File(modelPath).name.contains("E4B", ignoreCase = true)) 5_500L else minAvailableRamMb
+        if (availMb < adaptiveMinimum) {
             return PreFlightReport(
                 ok = false,
                 failureReason = LlmFailureReason.INSUFFICIENT_RAM,
-                message = "Insufficient free RAM (${availMb}MB available, ${minAvailableRamMb}MB required).",
+                message = "Insufficient free RAM (${availMb}MB available, ${adaptiveMinimum}MB required for this model).",
                 deviceTier = tier,
                 totalRamMb = totalMb,
                 availableRamMb = availMb,

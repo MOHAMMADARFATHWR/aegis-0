@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.GpsFixed
@@ -23,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -186,12 +189,12 @@ private fun BentoTile(
 
     Column(
         modifier = modifier
-            .defaultMinSize(minHeight = 64.dp)
+            .defaultMinSize(minHeight = 74.dp)
             .clip(AegisShapes.BentoTile)
-            .background(colors.surfaceContainerLow)
-            .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.BentoTile)
+            .background(colors.surfaceContainerHigh.copy(alpha = 0.72f))
+            .border(AegisShapes.BorderWidth, accentColor.copy(alpha = 0.30f), AegisShapes.BentoTile)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .padding(horizontal = 13.dp, vertical = 11.dp)
             .testTag(testTag),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -211,6 +214,9 @@ private fun BentoTile(
                 color = colors.textSecondary,
             )
         }
+        androidx.compose.foundation.layout.Box(
+            Modifier.width(24.dp).height(2.dp).clip(AegisShapes.Pill).background(accentColor).alpha(0.8f),
+        )
         Text(
             text = value,
             style = type.telemetryMedium,

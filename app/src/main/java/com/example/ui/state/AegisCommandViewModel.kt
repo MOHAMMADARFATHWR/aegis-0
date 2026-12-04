@@ -752,13 +752,23 @@ class AegisCommandViewModel @JvmOverloads constructor(
             }
             val app = getApplication<Application>()
             val tier = _uiState.value.deviceTier
-            val modelFile = provisioningRepo.resolveModelFile(tier)
-            val preFlight = runCatching {
+            var modelFile = provisioningRepo.resolveModelFile(tier)
+            var preFlight = runCatching {
                 DeviceCapabilityInspector.inspectPreFlight(
                     context = app,
                     modelPath = modelFile.absolutePath,
                 )
             }.getOrNull() ?: return@launch
+            val thermal = (app.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager)
+                ?.currentThermalStatus ?: android.os.PowerManager.THERMAL_STATUS_NONE
+            if (modelFile.name.contains("E4B", ignoreCase = true) &&
+                !DeviceCapabilityInspector.shouldUseE4B(preFlight.totalRamMb, preFlight.availableRamMb, thermal)) {
+                modelFile = java.io.File(modelFile.parentFile, "gemma-4-E2B-it.litertlm")
+                preFlight = runCatching {
+                    DeviceCapabilityInspector.inspectPreFlight(app, modelFile.absolutePath)
+                }.getOrNull() ?: return@launch
+                _uiState.update { it.copy(modelBannerMessage = "Adaptive AI selected Gemma E2B to preserve memory and thermal headroom.") }
+            }
             if (!preFlight.ok) {
                 val reason = preFlight.failureReason ?: LlmFailureReason.MODEL_MISSING
                 _uiState.update {
@@ -800,6 +810,14 @@ class AegisCommandViewModel @JvmOverloads constructor(
                 refreshSolarTimesFromCurrentCoords()
             }
             else -> Unit
+        }
+    }
+
+    fun handleMemoryPressure() {
+        val state = _uiState.value.llmState
+        if (state is LlmEngineState.Generating || state is LlmEngineState.Ready) {
+            appScope.launch { agent.shutdown() }
+            _uiState.update { it.copy(modelBannerMessage = "Memory pressure: Gemma unloaded. Navigation, mesh, and offline tools remain ready.") }
         }
     }
 
@@ -1136,21 +1154,11 @@ class AegisCommandViewModel @JvmOverloads constructor(
                     }
                     if (status.thermalSevere && !thermalDowngradeTriggered) {
                         val readyState = _uiState.value.llmState as? LlmEngineState.Ready
-                        if (readyState != null && readyState.backend == InferenceBackend.GPU) {
+                        if (readyState != null) {
                             thermalDowngradeTriggered = true
-                            val modelPath = provisioningRepo.resolveModelFile(_uiState.value.deviceTier).absolutePath
-                            val cachePath = runCatching { getApplication<Application>().cacheDir.absolutePath }.getOrNull()
-                            appScope.launch {
-                                agent.shutdown()
-                                agent.initialize(
-                                    modelPath = modelPath,
-                                    preferredBackend = InferenceBackend.CPU,
-                                    thinkingTokenBudget = 128,
-                                    cacheDir = cachePath,
-                                )
-                            }
+                            appScope.launch { agent.shutdown() }
                             _uiState.update {
-                                it.copy(modelBannerMessage = "Thermal throttling (SEVERE): downgraded AI to CPU.")
+                                it.copy(modelBannerMessage = "Thermal limit reached: Gemma unloaded to cool the device. Offline navigation and emergency tools remain available.")
                             }
                         }
                     }
