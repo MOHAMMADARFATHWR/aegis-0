@@ -11,7 +11,7 @@ data class GemmaModelSpec(
     val sha256: String,
     val minimumRamMb: Long,
 ) {
-    val sizeLabel: String get() = "%.2f GB".format(java.util.Locale.US, expectedBytes / 1_073_741_824.0)
+    val sizeLabel: String get() = "%.2f GB".format(java.util.Locale.US, expectedBytes / 1_000_000_000.0)
 }
 
 /** Versioned, immutable model artifacts verified against their upstream Hugging Face LFS metadata. */

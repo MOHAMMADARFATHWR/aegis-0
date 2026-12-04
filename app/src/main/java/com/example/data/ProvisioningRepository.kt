@@ -45,6 +45,15 @@ class ProvisioningRepository(private val context: Context) {
         val modelFile = resolveModelFile(tier)
         val modelFileName = modelFile.name
         val actualModelRel = "models/${modelFile.name}"
+        val catalogModel = when (modelFile.name) {
+            GemmaModelCatalog.E2B.fileName -> GemmaModelCatalog.E2B
+            GemmaModelCatalog.E4B.fileName -> GemmaModelCatalog.E4B
+            else -> null
+        }
+        val verifiedModelHash = cachedHashes[ASSET_LLM_MODEL] ?: runCatching {
+            val marker = File(modelDirectory(), "${modelFile.name}.verified")
+            catalogModel?.takeIf { marker.readText() == "${GemmaModelCatalog.VERSION}:${it.sha256}" }?.sha256
+        }.getOrNull()
 
         val mapRel = "maps/region.pmtiles"
         val mapFile = File(base, mapRel)
@@ -64,10 +73,10 @@ class ProvisioningRepository(private val context: Context) {
                 title = "Gemma 4 Model ($modelFileName)",
                 relativePath = actualModelRel,
                 file = modelFile,
-                adbPushCommand = "adb push $modelFileName $adbBase/$modelRel",
+                adbPushCommand = "Use the in-app download or Pick File for a local .litertlm model",
                 requiredForAiOnly = true,
                 minValidBytes = 64L * 1024L * 1024L,
-                cachedHash = cachedHashes[ASSET_LLM_MODEL],
+                cachedHash = verifiedModelHash,
             ),
             buildItem(
                 id = ASSET_PMTILES_MAP,

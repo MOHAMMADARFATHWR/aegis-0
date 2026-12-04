@@ -83,6 +83,7 @@ class GemmaDownloadService : Service() {
         val allowMobile = prefs().getBoolean(KEY_ALLOW_MOBILE, false)
         startForeground(NOTIFICATION_ID, notification("Preparing ${spec.displayName}", 0, false))
         if (downloadJob?.isActive != true) {
+            updateStatus(ModelDownloadStatus(ModelDownloadStatus.DOWNLOADING, spec.id, File(modelDirectory, "${spec.fileName}.part").length(), spec.expectedBytes, message = "Preparing secure download…"))
             downloadJob = scope.launch { download(spec, allowMobile) }
         }
         return START_STICKY
@@ -91,8 +92,10 @@ class GemmaDownloadService : Service() {
     private suspend fun download(spec: GemmaModelSpec, allowMobile: Boolean) {
         val part = File(modelDirectory, "${spec.fileName}.part")
         val destination = File(modelDirectory, spec.fileName)
+        val backup = File(modelDirectory, "${spec.fileName}.previous")
         var connection: HttpURLConnection? = null
         try {
+            if (!destination.exists() && backup.exists()) backup.renameTo(destination)
             if (!allowMobile && !isWifiConnected()) error("Wi-Fi is not connected. Choose mobile data or retry on Wi-Fi.")
             val oldBytes = if (destination.exists()) destination.length() else 0L
             val requiredBytes = (spec.expectedBytes - part.length()).coerceAtLeast(0L) + oldBytes + RESERVE_BYTES
@@ -149,8 +152,20 @@ class GemmaDownloadService : Service() {
             updateNotification(spec, ModelDownloadStatus(ModelDownloadStatus.VERIFYING, spec.id, actualSize, spec.expectedBytes))
             if (!hasLitertLmHeader(part)) error("Downloaded file is not a LiteRT-LM model bundle.")
             if (!sha256(part).equals(spec.sha256, ignoreCase = true)) error("SHA-256 verification failed. The partial file was discarded.")
-            if (destination.exists() && !destination.delete()) error("Could not replace the previous model.")
-            if (!part.renameTo(destination)) error("Could not finalize the verified model file.")
+            if (backup.exists()) backup.delete()
+            if (destination.exists() && !destination.renameTo(backup)) error("Could not preserve the previous model during installation.")
+            if (!part.renameTo(destination)) {
+                if (backup.exists()) backup.renameTo(destination)
+                error("Could not finalize the verified model file.")
+            }
+            backup.delete()
+            runCatching {
+                val marker = File(modelDirectory, "${spec.fileName}.verified")
+                val tempMarker = File(modelDirectory, "${spec.fileName}.verified.part")
+                tempMarker.writeText("${GemmaModelCatalog.VERSION}:${spec.sha256}")
+                if (marker.exists()) marker.delete()
+                tempMarker.renameTo(marker)
+            }
             updateStatus(ModelDownloadStatus(ModelDownloadStatus.COMPLETE, spec.id, spec.expectedBytes, spec.expectedBytes, message = "Verified and ready for offline use."))
             updateNotification(spec, ModelDownloadStatus(ModelDownloadStatus.COMPLETE, spec.id, spec.expectedBytes, spec.expectedBytes))
             delay(2_000)
