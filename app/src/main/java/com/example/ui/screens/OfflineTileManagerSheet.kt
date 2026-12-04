@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -50,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -165,12 +167,15 @@ fun OfflineTileManagerSheet(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             IconButton(
                 onClick = onBack,
                 modifier = Modifier
-                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(colors.surfaceContainerHigh)
+                    .border(AegisShapes.BorderWidth, colors.outlineSubtle, CircleShape)
                     .testTag("offline_tiles_back_button"),
             ) {
                 Icon(
@@ -190,7 +195,10 @@ fun OfflineTileManagerSheet(
             IconButton(
                 onClick = onRefresh,
                 modifier = Modifier
-                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(colors.surfaceContainerHigh)
+                    .border(AegisShapes.BorderWidth, colors.outlineSubtle, CircleShape)
                     .testTag("offline_tiles_refresh_button"),
             ) {
                 Icon(Icons.Filled.Refresh, contentDescription = "Refresh cached regions", tint = colors.primary)
@@ -201,14 +209,14 @@ fun OfflineTileManagerSheet(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(AegisShapes.Pill)
+                .clip(AegisShapes.Capsule)
                 .background(if (isOnline) colors.secondaryTint else colors.warningTint)
                 .border(
                     AegisShapes.BorderWidth,
                     if (isOnline) colors.secondary else colors.warning,
-                    AegisShapes.Pill,
+                    AegisShapes.Capsule,
                 )
-                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .padding(horizontal = 14.dp, vertical = 9.dp)
                 .testTag("offline_tiles_connectivity_banner"),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -254,15 +262,19 @@ fun OfflineTileManagerSheet(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(AegisShapes.BentoTile)
-                        .background(colors.surfaceContainerLow)
-                        .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.BentoTile)
+                        .clip(AegisShapes.CardHero)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(colors.surfaceElevated, colors.surfaceContainerLow),
+                            ),
+                        )
+                        .border(AegisShapes.BorderWidth, colors.outlineHighlight, AegisShapes.CardHero)
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
                         "PRE-CACHE GEOGRAPHIC AREA",
-                        style = type.label.copy(fontWeight = FontWeight.Bold),
+                        style = type.log.copy(fontWeight = FontWeight.Bold),
                         color = colors.primary,
                     )
 
@@ -402,6 +414,7 @@ fun OfflineTileManagerSheet(
                             containerColor = colors.primary,
                             contentColor = colors.onPrimary,
                         ),
+                        shape = AegisShapes.Capsule,
                         modifier = Modifier
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = 52.dp)
@@ -437,6 +450,7 @@ fun OfflineTileManagerSheet(
                             !graphStats.isDownloading &&
                             parsedLat != null &&
                             parsedLon != null,
+                        shape = AegisShapes.Capsule,
                         modifier = Modifier
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = 48.dp)
@@ -458,7 +472,7 @@ fun OfflineTileManagerSheet(
             item {
                 Text(
                     text = "CACHED OFFLINE REGIONS (${regions.size})",
-                    style = type.label.copy(fontWeight = FontWeight.Bold),
+                    style = type.log.copy(fontWeight = FontWeight.Bold),
                     color = colors.textSecondary,
                 )
             }
@@ -518,9 +532,9 @@ private fun CachedRegionCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(AegisShapes.BentoTile)
+            .clip(AegisShapes.CardHero)
             .background(colors.surfaceContainerLow)
-            .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.BentoTile)
+            .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.CardHero)
             .padding(14.dp)
             .testTag("offline_region_card_${region.regionId}"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -532,15 +546,16 @@ private fun CachedRegionCard(
         ) {
             Text(
                 text = region.name,
-                style = type.body.copy(fontWeight = FontWeight.Bold),
+                style = type.title,
                 color = colors.textPrimary,
                 modifier = Modifier.weight(1f),
             )
             Box(
                 modifier = Modifier
-                    .clip(AegisShapes.Pill)
+                    .clip(AegisShapes.Capsule)
                     .background(statusBg)
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                    .border(AegisShapes.BorderWidth, statusTint.copy(alpha = 0.45f), AegisShapes.Capsule)
+                    .padding(horizontal = 9.dp, vertical = 4.dp),
             ) {
                 Text(statusLabel, style = type.log.copy(fontWeight = FontWeight.Bold), color = statusTint)
             }
@@ -571,8 +586,9 @@ private fun CachedRegionCard(
         if (region.status == OfflineCacheStatus.DOWNLOADING || region.status == OfflineCacheStatus.PAUSED) {
             LinearProgressIndicator(
                 progress = { region.progress },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().clip(AegisShapes.Capsule),
                 color = colors.primary,
+                trackColor = colors.surfaceContainerHigh,
             )
         }
 
@@ -587,6 +603,7 @@ private fun CachedRegionCard(
             if (region.isUsableOffline) {
                 OutlinedButton(
                     onClick = onView,
+                    shape = AegisShapes.Capsule,
                     modifier = Modifier
                         .defaultMinSize(minHeight = 48.dp)
                         .testTag("offline_region_view_${region.regionId}"),
@@ -599,6 +616,7 @@ private fun CachedRegionCard(
             if (region.status == OfflineCacheStatus.DOWNLOADING) {
                 OutlinedButton(
                     onClick = onPause,
+                    shape = AegisShapes.Capsule,
                     modifier = Modifier
                         .defaultMinSize(minHeight = 48.dp)
                         .testTag("offline_region_toggle_${region.regionId}"),
@@ -609,6 +627,7 @@ private fun CachedRegionCard(
             } else if (region.status == OfflineCacheStatus.PAUSED || region.status == OfflineCacheStatus.ERROR || region.status == OfflineCacheStatus.IDLE) {
                 OutlinedButton(
                     onClick = onResume,
+                    shape = AegisShapes.Capsule,
                     modifier = Modifier
                         .defaultMinSize(minHeight = 48.dp)
                         .testTag("offline_region_toggle_${region.regionId}"),
@@ -641,13 +660,13 @@ private fun TileFilterChip(
     val type = AegisTheme.typography
     Box(
         modifier = Modifier
-            .defaultMinSize(minHeight = 48.dp)
-            .clip(if (selected) AegisShapes.MorphedActive else AegisShapes.Pill)
+            .defaultMinSize(minHeight = 44.dp)
+            .clip(if (selected) AegisShapes.MorphedActive else AegisShapes.Capsule)
             .background(if (selected) colors.primaryTint else colors.surfaceContainerHigh)
             .border(
                 AegisShapes.BorderWidth,
                 if (selected) colors.primary else colors.outlineSubtle,
-                if (selected) AegisShapes.MorphedActive else AegisShapes.Pill,
+                if (selected) AegisShapes.MorphedActive else AegisShapes.Capsule,
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp),

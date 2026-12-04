@@ -4,10 +4,16 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,12 +29,16 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -36,10 +46,12 @@ import androidx.compose.material.icons.filled.BluetoothDisabled
 import androidx.compose.material.icons.filled.CellTower
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.ShareLocation
 import androidx.compose.material.icons.filled.Sync
@@ -48,12 +60,15 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -64,18 +79,26 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.example.R
 import com.example.data.db.MeshMessageEntity
 import com.example.data.db.MeshPeerEntity
 import com.example.mesh.DeliveryState
@@ -84,8 +107,10 @@ import com.example.mesh.MeshChannel
 import com.example.mesh.MeshForegroundService
 import com.example.mesh.NearbySosBeaconState
 import com.example.mesh.SosEmergencyType
-import com.example.mesh.SosPayload
 import com.example.mesh.SosState
+import com.example.ui.components.FloatingDockReservedHeight
+import com.example.ui.components.QrMatrixCanvas
+import com.example.ui.theme.AegisMotion
 import com.example.ui.theme.AegisShapes
 import com.example.ui.theme.AegisTheme
 import kotlin.math.cos
@@ -144,6 +169,7 @@ fun MeshScreen(
 
     var inspectingPeer by remember { mutableStateOf<MeshPeerEntity?>(null) }
     var showGroupKeyDialog by remember { mutableStateOf(false) }
+    var showQrIdentitySheet by remember { mutableStateOf(false) }
 
     val blePermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
@@ -162,13 +188,15 @@ fun MeshScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(colors.surfaceBase)
+            .background(Color.Transparent)
+            .navigationBarsPadding()
+            .imePadding()
             .padding(horizontal = 12.dp, vertical = 8.dp)
-            .padding(bottom = if (dockVisible) 88.dp else 8.dp)
+            .padding(bottom = if (dockVisible) FloatingDockReservedHeight else 10.dp)
             .testTag("mesh_screen"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // 1. Honest status / RF-Silent / Permission / Doze banners
+        // 1. Single-Priority Status Banner (RF-Silent > BLE Permissions > Battery Doze)
         if (isRfSilent) {
             Row(
                 modifier = Modifier
@@ -176,7 +204,7 @@ fun MeshScreen(
                     .clip(AegisShapes.Pill)
                     .background(colors.errorTint)
                     .border(AegisShapes.BorderWidth, colors.error, AegisShapes.Pill)
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .padding(horizontal = 12.dp, vertical = 9.dp)
                     .testTag("mesh_rf_silent_banner"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -226,16 +254,16 @@ fun MeshScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp)
+                    .defaultMinSize(minHeight = 44.dp)
                     .clip(AegisShapes.Pill)
                     .background(colors.primaryTint)
-                    .border(AegisShapes.BorderWidth, colors.primary, AegisShapes.Pill)
+                    .border(AegisShapes.BorderWidth, colors.primary.copy(alpha = 0.55f), AegisShapes.Pill)
                     .clickable {
                         runCatching {
                             context.startActivity(MeshForegroundService.batteryExemptionIntent(context))
                         }
                     }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -248,36 +276,81 @@ fun MeshScreen(
             }
         }
 
-        // 2. Peer Radar + List Card
+        // 2. Sonar Peer Radar + QR Identity Card
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(AegisShapes.BentoTile)
-                .background(colors.surfaceContainerLow)
-                .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.BentoTile)
-                .padding(10.dp),
+                .clip(AegisShapes.CardHero)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(colors.surfaceElevated, colors.surfaceContainerLow),
+                    ),
+                )
+                .border(AegisShapes.BorderWidth, colors.outlineHighlight, AegisShapes.CardHero)
+                .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 PeerRadarCanvas(
                     peers = meshState.peers,
-                    modifier = Modifier.size(84.dp),
+                    isRfSilent = isRfSilent,
+                    modifier = Modifier.size(82.dp),
                 )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "${meshState.localCallsign} • ${meshState.transportLabel}",
-                        style = type.log.copy(fontWeight = FontWeight.Bold),
-                        color = colors.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = meshState.localCallsign,
+                                style = type.title.copy(fontWeight = FontWeight.Bold),
+                                color = colors.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = meshState.transportLabel,
+                                style = type.log,
+                                color = colors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 40.dp)
+                                .clip(AegisShapes.Capsule)
+                                .background(colors.primaryTint)
+                                .border(AegisShapes.BorderWidth, colors.primary.copy(alpha = 0.55f), AegisShapes.Capsule)
+                                .clickable { showQrIdentitySheet = true }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .testTag("mesh_open_qr_button"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.QrCode2,
+                                contentDescription = "Show peer identity QR code",
+                                tint = colors.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = "QR ID",
+                                style = type.log.copy(fontWeight = FontWeight.Bold),
+                                color = colors.primary,
+                            )
+                        }
+                    }
+
                     if (meshState.peers.isEmpty()) {
                         Text(
-                            text = if (isRfSilent) "Radios silenced." else "No peers heard yet. Packets queue in DTN store.",
+                            text = if (isRfSilent) "Radios silenced." else "Listening for AEGIS-0 nodes. Messages queue in DTN store.",
                             style = type.log,
                             color = colors.textSecondary,
                         )
@@ -290,7 +363,7 @@ fun MeshScreen(
                         }
                         if (meshState.peers.size > 2) {
                             Text(
-                                text = "+${meshState.peers.size - 2} more peers",
+                                text = "+${meshState.peers.size - 2} more nearby peers",
                                 style = type.log,
                                 color = colors.textSecondary,
                             )
@@ -298,12 +371,14 @@ fun MeshScreen(
                     }
                 }
             }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(AegisShapes.Pill)
-                    .background(colors.surfaceContainerHigh)
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .clip(AegisShapes.Capsule)
+                    .background(colors.surfaceBase.copy(alpha = 0.72f))
+                    .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.Capsule)
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
                     .testTag("nearby_sos_status_badge"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -318,7 +393,7 @@ fun MeshScreen(
                         beacon.isBackgroundScanArmed -> colors.secondary
                         else -> colors.primary
                     },
-                    modifier = Modifier.size(15.dp),
+                    modifier = Modifier.size(14.dp),
                 )
                 Text(
                     text = if (isRfSilent) {
@@ -335,10 +410,15 @@ fun MeshScreen(
             }
         }
 
-        // 3. Channel Selector Bar (Public / Group / Direct)
+        // 3. Segmented Channel Selector Bar (Public / Group / Direct)
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(AegisShapes.Capsule)
+                .background(colors.surfaceContainerLow)
+                .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.Capsule)
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             MeshChannel.entries.forEach { ch ->
@@ -346,13 +426,12 @@ fun MeshScreen(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .defaultMinSize(minHeight = 48.dp)
-                        .clip(if (selected) AegisShapes.MorphedActive else AegisShapes.Pill)
-                        .background(if (selected) colors.primaryTint else colors.surfaceContainerLow)
-                        .border(
-                            AegisShapes.BorderWidth,
-                            if (selected) colors.primary else colors.outlineSubtle,
-                            if (selected) AegisShapes.MorphedActive else AegisShapes.Pill,
+                        .defaultMinSize(minHeight = 42.dp)
+                        .clip(AegisShapes.Capsule)
+                        .background(if (selected) colors.primaryTint else Color.Transparent)
+                        .then(
+                            if (selected) Modifier.border(AegisShapes.BorderWidth, colors.primary.copy(alpha = 0.55f), AegisShapes.Capsule)
+                            else Modifier,
                         )
                         .clickable {
                             onSelectChannel(ch)
@@ -365,36 +444,38 @@ fun MeshScreen(
                     contentAlignment = Alignment.Center,
                 ) {
                     val suffix = when {
-                        ch == MeshChannel.GROUP && meshState.groupPassphrase.isNotBlank() -> " 🔒"
+                        ch == MeshChannel.GROUP && meshState.groupPassphrase.isNotBlank() -> " • KEY"
                         ch == MeshChannel.DIRECT && meshState.selectedDirectPeerId != null -> " →${meshState.selectedDirectPeerId.takeLast(4)}"
                         else -> ""
                     }
                     Text(
                         text = "${ch.label}$suffix",
                         style = type.log.copy(fontWeight = FontWeight.Bold),
-                        color = if (selected) colors.primary else colors.textPrimary,
+                        color = if (selected) colors.primary else colors.textSecondary,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
             if (meshState.selectedChannel == MeshChannel.GROUP) {
                 IconButton(
                     onClick = { showGroupKeyDialog = true },
-                    modifier = Modifier.size(48.dp),
+                    modifier = Modifier.size(42.dp),
                 ) {
-                    Icon(Icons.Filled.Key, contentDescription = "Set group passphrase", tint = colors.primary)
+                    Icon(Icons.Filled.Key, contentDescription = "Set group passphrase", tint = colors.primary, modifier = Modifier.size(18.dp))
                 }
             }
         }
+
         val channelProtection = when (meshState.selectedChannel) {
-            MeshChannel.PUBLIC -> "PUBLIC CHANNEL • NOT ENCRYPTED"
-            MeshChannel.GROUP -> if (meshState.groupPassphrase.length >= 12) "GROUP CHANNEL • ENCRYPTED" else "GROUP LOCKED • SET A 12+ CHARACTER PASSPHRASE"
+            MeshChannel.PUBLIC -> "PUBLIC CHANNEL • UNENCRYPTED BROADCAST"
+            MeshChannel.GROUP -> if (meshState.groupPassphrase.length >= 12) "GROUP CHANNEL • CHACHA20 ENCRYPTED" else "GROUP LOCKED • SET 12+ CHAR PASSPHRASE"
             MeshChannel.DIRECT -> {
                 val peer = meshState.peers.firstOrNull { it.peerId == meshState.selectedDirectPeerId }
                 when {
-                    peer == null -> "DIRECT • SELECT A PEER"
-                    !peer.verified -> "DIRECT LOCKED • VERIFY PEER IDENTITY"
-                    else -> "DIRECT • ENCRYPTED TO VERIFIED PEER"
+                    peer == null -> "DIRECT • TAP A PEER TO SELECT"
+                    !peer.verified -> "DIRECT LOCKED • VERIFY PEER SAS CODE"
+                    else -> "DIRECT • E2EE TO VERIFIED PEER"
                 }
             }
         }
@@ -402,7 +483,9 @@ fun MeshScreen(
             text = channelProtection,
             style = type.log.copy(fontWeight = FontWeight.Bold),
             color = if (meshState.selectedChannel == MeshChannel.PUBLIC) colors.warning else colors.secondary,
-            modifier = Modifier.testTag("mesh_channel_security_status"),
+            modifier = Modifier
+                .padding(horizontal = 4.dp)
+                .testTag("mesh_channel_security_status"),
         )
 
         // 4. Detected Nearby SOS Alerts + DTN Message Feed
@@ -436,7 +519,7 @@ fun MeshScreen(
                             .padding(16.dp),
                     ) {
                         Text(
-                            text = "Zero-Net DTN Feed empty. Messages stay encrypted and automatically hop via nearby AEGIS-0 nodes (Spray-and-Wait TTL max 5).",
+                            text = "Zero-Net DTN Feed empty. Messages queue locally and automatically hop via nearby AEGIS-0 nodes (Spray-and-Wait TTL max 5).",
                             style = type.label,
                             color = colors.textSecondary,
                         )
@@ -444,12 +527,12 @@ fun MeshScreen(
                 }
             } else {
                 items(meshState.messages, key = { it.msgId }) { msg ->
-                    MeshMessageCard(msg = msg, localNodeIdHex = meshState.localCallsign)
+                    MeshMessageCard(msg = msg)
                 }
             }
         }
 
-        // 5. Active SOS Panel OR Pre-defined Packet Broadcast SOS Controls
+        // 5. Unified SOS Control Card (Single Slide-to-Confirm Beacon — No Duplicate Button Stack)
         val sos = meshState.sosState
         if (sos !is SosState.Idle && sos !is SosState.Stopped) {
             ActiveSosControlBanner(
@@ -474,7 +557,7 @@ fun MeshScreen(
             )
         }
 
-        // 6. Message Composer Bar
+        // 6. Floating DTN Message Composer Bar
         meshState.sendError?.let { error ->
             Text(error, style = type.log, color = colors.error, modifier = Modifier.testTag("mesh_send_error"))
         }
@@ -486,13 +569,13 @@ fun MeshScreen(
             IconButton(
                 onClick = onToggleIncludeLocation,
                 modifier = Modifier
-                    .size(56.dp)
-                    .clip(AegisShapes.Pill)
+                    .size(52.dp)
+                    .clip(CircleShape)
                     .background(if (meshState.includeLocation) colors.secondaryTint else colors.surfaceContainerLow)
                     .border(
                         AegisShapes.BorderWidth,
                         if (meshState.includeLocation) colors.secondary else colors.outlineSubtle,
-                        AegisShapes.Pill,
+                        CircleShape,
                     )
                     .testTag("mesh_share_loc_toggle"),
             ) {
@@ -506,15 +589,15 @@ fun MeshScreen(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .defaultMinSize(minHeight = 56.dp)
-                    .clip(AegisShapes.Pill)
-                    .background(colors.surfaceContainerLow)
-                    .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.Pill)
-                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                    .defaultMinSize(minHeight = 52.dp)
+                    .clip(AegisShapes.Capsule)
+                    .background(colors.surfaceElevated)
+                    .border(AegisShapes.BorderWidth, colors.outlineHighlight, AegisShapes.Capsule)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
                 if (meshState.composerText.isEmpty()) {
-                    Text("DTN broadcast (max 240 chars)…", style = type.label, color = colors.textSecondary)
+                    Text("DTN broadcast (max 240 chars)…", style = type.label, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 BasicTextField(
                     value = meshState.composerText,
@@ -529,8 +612,8 @@ fun MeshScreen(
 
             Box(
                 modifier = Modifier
-                    .size(56.dp)
-                    .clip(AegisShapes.Pill)
+                    .size(52.dp)
+                    .clip(CircleShape)
                     .background(if (!isRfSilent && meshState.composerText.isNotBlank()) colors.primary else colors.surfaceContainerHigh)
                     .clickable(enabled = !isRfSilent && meshState.composerText.isNotBlank()) {
                         onSendMessage()
@@ -545,6 +628,15 @@ fun MeshScreen(
                 )
             }
         }
+    }
+
+    if (showQrIdentitySheet) {
+        PeerQrIdentitySheet(
+            callsign = meshState.localCallsign,
+            transportLabel = meshState.transportLabel,
+            qrPayload = meshState.localQrPayload.ifBlank { "aegis0://peer?callsign=${meshState.localCallsign}" },
+            onDismiss = { showQrIdentitySheet = false },
+        )
     }
 
     inspectingPeer?.let { peer ->
@@ -581,45 +673,191 @@ fun MeshScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PeerQrIdentitySheet(
+    callsign: String,
+    transportLabel: String,
+    qrPayload: String,
+    onDismiss: () -> Unit,
+) {
+    val colors = AegisTheme.colors
+    val type = AegisTheme.typography
+    val clipboard = LocalClipboardManager.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var copied by remember { mutableStateOf(false) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = colors.surfaceContainerLow,
+        contentColor = colors.textPrimary,
+        shape = AegisShapes.SheetTop,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 12.dp)
+                .testTag("mesh_qr_identity_sheet"),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = "OFFLINE IDENTITY EXCHANGE",
+                style = type.log.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp),
+                color = colors.primary,
+            )
+            Text(
+                text = stringResource(id = R.string.peer_qr_title),
+                style = type.heading,
+                color = colors.textPrimary,
+            )
+            Text(
+                text = "$callsign • $transportLabel",
+                style = type.log,
+                color = colors.secondary,
+            )
+
+            QrMatrixCanvas(
+                payload = qrPayload,
+                modifier = Modifier
+                    .fillMaxWidth(0.72f)
+                    .widthIn(max = 260.dp),
+            )
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(AegisShapes.Pill)
+                    .background(colors.surfaceBase)
+                    .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.Pill)
+                    .padding(10.dp),
+            ) {
+                Text(
+                    text = qrPayload,
+                    style = type.log,
+                    color = colors.textSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Button(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(qrPayload))
+                        copied = true
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.primary,
+                        contentColor = colors.onPrimary,
+                    ),
+                    shape = AegisShapes.Capsule,
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 52.dp)
+                        .testTag("mesh_copy_qr_payload_button"),
+                ) {
+                    Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Text(
+                        text = if (copied) "  Copied!" else "  Copy Identity URI",
+                        style = type.label.copy(fontWeight = FontWeight.Bold),
+                    )
+                }
+                OutlinedButton(
+                    onClick = onDismiss,
+                    shape = AegisShapes.Capsule,
+                    modifier = Modifier.defaultMinSize(minHeight = 52.dp),
+                ) {
+                    Text("Close", style = type.label.copy(fontWeight = FontWeight.Bold))
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun PeerRadarCanvas(
     peers: List<MeshPeerEntity>,
+    isRfSilent: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val colors = AegisTheme.colors
+    val reducedMotion = AegisTheme.reducedMotion
+    val infinite = rememberInfiniteTransition(label = "radar_sweep")
+    val sweepAngle by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 4800, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "radar_angle",
+    )
+
     Canvas(modifier = modifier) {
+        if (size.minDimension <= 6f) return@Canvas
         val cx = size.width / 2f
         val cy = size.height / 2f
-        val maxR = size.minDimension / 2f - 4f
+        val maxR = (size.minDimension / 2f - 3f).coerceAtLeast(1f)
+
+        // Subtle radar backdrop disc
+        drawCircle(
+            color = colors.surfaceBase.copy(alpha = 0.85f),
+            radius = maxR,
+            center = Offset(cx, cy),
+        )
+        // Crosshairs
+        drawLine(colors.outlineSubtle.copy(alpha = 0.45f), Offset(cx - maxR, cy), Offset(cx + maxR, cy), 1f)
+        drawLine(colors.outlineSubtle.copy(alpha = 0.45f), Offset(cx, cy - maxR), Offset(cx, cy + maxR), 1f)
 
         listOf(1f, 0.66f, 0.33f).forEach { ratio ->
             drawCircle(
-                color = colors.outlineSubtle,
+                color = colors.outlineHighlight.copy(alpha = 0.65f),
                 radius = maxR * ratio,
                 center = Offset(cx, cy),
                 style = Stroke(width = 1.dp.toPx()),
             )
         }
+
+        // Animated sonar sweep line when radios are active
+        if (!isRfSilent && !reducedMotion) {
+            rotate(degrees = sweepAngle, pivot = Offset(cx, cy)) {
+                drawLine(
+                    brush = Brush.linearGradient(
+                        listOf(colors.primary.copy(alpha = 0.75f), Color.Transparent),
+                        start = Offset(cx, cy - maxR),
+                        end = Offset(cx, cy),
+                    ),
+                    start = Offset(cx, cy),
+                    end = Offset(cx, cy - maxR),
+                    strokeWidth = 2.dp.toPx(),
+                )
+            }
+        }
+
         // Self node center dot
-        drawCircle(color = colors.primary, radius = 4.dp.toPx(), center = Offset(cx, cy))
+        drawCircle(color = colors.primary.copy(alpha = 0.28f), radius = 7.dp.toPx(), center = Offset(cx, cy))
+        drawCircle(color = colors.primary, radius = 3.5.dp.toPx(), center = Offset(cx, cy))
 
         val now = System.currentTimeMillis()
         peers.forEachIndexed { idx, peer ->
             val stale = (now - peer.lastSeenMs) > 10 * 60 * 1000L
-            // Map RSSI (-40 dBm near -> -100 dBm outer edge) to radar radius
-            val normDist = (((-peer.lastRssi) - 40f) / 60f).coerceIn(0.18f, 0.92f)
+            val normDist = (((-peer.lastRssi) - 40f) / 60f).coerceIn(0.18f, 0.90f)
             val angleRad = (idx * 137.5) * Math.PI / 180.0
             val px = cx + (maxR * normDist * cos(angleRad)).toFloat()
             val py = cy + (maxR * normDist * sin(angleRad)).toFloat()
-            drawCircle(
-                color = when {
-                    stale -> colors.textSecondary
-                    peer.verified -> colors.secondary
-                    else -> colors.primary
-                },
-                radius = 4.5.dp.toPx(),
-                center = Offset(px, py),
-            )
+            val peerColor = when {
+                stale -> colors.textSecondary
+                peer.verified -> colors.secondary
+                else -> colors.primary
+            }
+            drawCircle(color = peerColor.copy(alpha = 0.26f), radius = 7.dp.toPx(), center = Offset(px, py))
+            drawCircle(color = peerColor, radius = 4.dp.toPx(), center = Offset(px, py))
         }
     }
 }
@@ -637,9 +875,10 @@ private fun PeerCompactRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 48.dp)
+            .defaultMinSize(minHeight = 42.dp)
             .clip(AegisShapes.Pill)
             .background(colors.surfaceContainerHigh)
+            .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.Pill)
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -657,7 +896,7 @@ private fun PeerCompactRow(
                     peer.verified -> colors.secondary
                     else -> colors.primary
                 },
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(15.dp),
             )
             Text(
                 text = peer.displayName,
@@ -676,7 +915,6 @@ private fun PeerCompactRow(
 @Composable
 private fun MeshMessageCard(
     msg: MeshMessageEntity,
-    localNodeIdHex: String,
 ) {
     val colors = AegisTheme.colors
     val type = AegisTheme.typography
@@ -703,7 +941,7 @@ private fun MeshMessageCard(
         ) {
             Text(
                 text = "${msg.channel.uppercase()} • SRC ${msg.srcId.takeLast(4)} • TTL ${msg.ttl}/5",
-                style = type.log,
+                style = type.log.copy(fontWeight = FontWeight.Bold),
                 color = if (isSos) colors.error else colors.primary,
             )
             Row(
@@ -754,52 +992,78 @@ private fun SosSlideToConfirmBar(
 ) {
     val colors = AegisTheme.colors
     val type = AegisTheme.typography
-    var offsetX by remember { mutableFloatStateOf(0f) }
+    val reducedMotion = AegisTheme.reducedMotion
+    var rawOffsetX by remember { mutableFloatStateOf(0f) }
+    var dragging by remember { mutableStateOf(false) }
+    val animatedOffsetX by animateFloatAsState(
+        targetValue = rawOffsetX,
+        animationSpec = AegisMotion.spatialSpring(reducedMotion),
+        label = "sos_slider_offset",
+    )
+    val displayOffset = if (dragging) rawOffsetX else animatedOffsetX
 
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .height(72.dp)
-            .clip(AegisShapes.Pill)
+            .height(62.dp)
+            .clip(AegisShapes.Capsule)
             .background(if (enabled) colors.errorTint else colors.surfaceContainerHigh)
             .border(
-                AegisShapes.BorderWidth,
+                1.2.dp,
                 if (enabled) colors.error else colors.outlineSubtle,
-                AegisShapes.Pill,
+                AegisShapes.Capsule,
             )
             .testTag("sos_slide_track"),
         contentAlignment = Alignment.CenterStart,
     ) {
         val density = LocalDensity.current
-        val thumbSizePx = with(density) { 64.dp.toPx() }
+        val thumbSizePx = with(density) { 54.dp.toPx() }
         val maxDragPx = (with(density) { maxWidth.toPx() } - thumbSizePx - with(density) { 8.dp.toPx() }).coerceAtLeast(1f)
+        val fraction = (displayOffset / maxDragPx).coerceIn(0f, 1f)
+
+        // Progressive crimson fill trail behind thumb
+        if (enabled && fraction > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth((fraction + 0.14f).coerceAtMost(1f))
+                    .height(62.dp)
+                    .background(colors.error.copy(alpha = 0.25f)),
+            )
+        }
 
         Text(
-            text = if (enabled) "SLIDE → SOS BEACON" else "SOS BLOCKED (RF-SILENT ON)",
-            style = type.body.copy(fontWeight = FontWeight.Bold),
+            text = if (enabled) "SLIDE → BROADCAST SOS" else "SOS BLOCKED (RF-SILENT ON)",
+            style = type.label.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp),
             color = if (enabled) colors.error else colors.textSecondary,
-            modifier = Modifier.align(Alignment.Center),
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(start = 28.dp),
         )
 
         Box(
             modifier = Modifier
                 .padding(start = 4.dp)
-                .offset { IntOffset(offsetX.roundToInt(), 0) }
-                .size(64.dp)
-                .clip(AegisShapes.Pill)
+                .offset { IntOffset(displayOffset.roundToInt(), 0) }
+                .size(54.dp)
+                .clip(CircleShape)
                 .background(if (enabled) colors.error else colors.outlineSubtle)
                 .pointerInput(enabled, maxDragPx) {
                     if (!enabled) return@pointerInput
                     detectHorizontalDragGestures(
+                        onDragStart = { dragging = true },
                         onDragEnd = {
-                            if (offsetX >= maxDragPx * 0.82f) {
+                            dragging = false
+                            if (rawOffsetX >= maxDragPx * 0.80f) {
                                 onConfirmed()
                             }
-                            offsetX = 0f
+                            rawOffsetX = 0f
                         },
-                        onDragCancel = { offsetX = 0f },
+                        onDragCancel = {
+                            dragging = false
+                            rawOffsetX = 0f
+                        },
                         onHorizontalDrag = { _, dragAmount ->
-                            offsetX = (offsetX + dragAmount).coerceIn(0f, maxDragPx)
+                            rawOffsetX = (rawOffsetX + dragAmount).coerceIn(0f, maxDragPx)
                         },
                     )
                 },
@@ -809,6 +1073,7 @@ private fun SosSlideToConfirmBar(
                 imageVector = Icons.Filled.Warning,
                 contentDescription = "Slide to arm SOS beacon",
                 tint = colors.onPrimary,
+                modifier = Modifier.size(22.dp),
             )
         }
     }
@@ -905,7 +1170,7 @@ private fun SosBroadcastLauncherCard(
             .background(colors.surfaceContainerLow)
             .border(
                 AegisShapes.BorderWidth,
-                if (enabled) colors.error.copy(alpha = 0.55f) else colors.outlineSubtle,
+                if (enabled) colors.error.copy(alpha = 0.50f) else colors.outlineSubtle,
                 AegisShapes.BentoTile,
             )
             .padding(10.dp),
@@ -922,12 +1187,12 @@ private fun SosBroadcastLauncherCard(
                 Box(
                     modifier = Modifier
                         .defaultMinSize(minHeight = 36.dp)
-                        .clip(AegisShapes.Pill)
+                        .clip(AegisShapes.Capsule)
                         .background(if (isSelected) colors.errorTint else colors.surfaceContainerHigh)
                         .border(
                             AegisShapes.BorderWidth,
                             if (isSelected) colors.error else colors.outlineSubtle,
-                            AegisShapes.Pill,
+                            AegisShapes.Capsule,
                         )
                         .clickable(enabled = enabled) { onSelectType(et) }
                         .padding(horizontal = 10.dp, vertical = 6.dp)
@@ -947,7 +1212,7 @@ private fun SosBroadcastLauncherCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(AegisShapes.Pill)
-                .background(colors.surfaceContainerHigh)
+                .background(colors.surfaceBase)
                 .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.Pill)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
@@ -962,34 +1227,6 @@ private fun SosBroadcastLauncherCard(
                     .fillMaxWidth()
                     .testTag("sos_note_input"),
             )
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Button(
-                onClick = onBroadcastConfirmed,
-                enabled = enabled,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.error,
-                    contentColor = colors.onPrimary,
-                    disabledContainerColor = colors.surfaceContainerHigh,
-                    disabledContentColor = colors.textSecondary,
-                ),
-                modifier = Modifier
-                    .weight(1f)
-                    .defaultMinSize(minHeight = 52.dp)
-                    .testTag("broadcast_sos_button"),
-            ) {
-                Icon(Icons.Filled.Warning, contentDescription = null, modifier = Modifier.size(18.dp))
-                Text(
-                    text = if (enabled) " BROADCAST SOS" else " SOS BLOCKED",
-                    style = type.label.copy(fontWeight = FontWeight.Bold),
-                    maxLines = 1,
-                )
-            }
         }
 
         SosSlideToConfirmBar(
@@ -1016,7 +1253,7 @@ private fun ActiveSosControlBanner(
             .fillMaxWidth()
             .clip(AegisShapes.BentoTile)
             .background(colors.errorTint)
-            .border(2.dp, colors.error, AegisShapes.BentoTile)
+            .border(1.5.dp, colors.error, AegisShapes.BentoTile)
             .padding(12.dp)
             .testTag("active_sos_banner"),
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1049,17 +1286,19 @@ private fun ActiveSosControlBanner(
             Button(
                 onClick = onCancel,
                 colors = ButtonDefaults.buttonColors(containerColor = colors.error, contentColor = colors.onPrimary),
+                shape = AegisShapes.Capsule,
                 modifier = Modifier
                     .weight(1f)
-                    .defaultMinSize(minHeight = 56.dp)
+                    .defaultMinSize(minHeight = 52.dp)
                     .testTag("cancel_sos_button"),
             ) {
-                Text("CANCEL SOS")
+                Text("CANCEL SOS", fontWeight = FontWeight.Bold)
             }
             if (emergencyDialAvailable) {
                 OutlinedButton(
                     onClick = onCallEmergency,
-                    modifier = Modifier.defaultMinSize(minHeight = 56.dp),
+                    shape = AegisShapes.Capsule,
+                    modifier = Modifier.defaultMinSize(minHeight = 52.dp),
                 ) {
                     Icon(Icons.Filled.Phone, contentDescription = null, modifier = Modifier.size(16.dp))
                     Text(" Call 112", style = type.label)
@@ -1144,6 +1383,7 @@ private fun PreviewMeshPopulated() {
         MeshScreen(
             meshState = MeshUiState(
                 localCallsign = "AEGIS-9F2A",
+                localQrPayload = "aegis0://peer?id=9f2a&pub=0123456789abcdef",
                 peers = listOf(
                     MeshPeerEntity("p1", "Alex-3F", "abcd", verified = true, lastRssi = -58, lastSeenMs = System.currentTimeMillis() - 4000L),
                     MeshPeerEntity("p2", "Node-B4", "ef01", verified = false, lastRssi = -82, lastSeenMs = System.currentTimeMillis() - 45000L),

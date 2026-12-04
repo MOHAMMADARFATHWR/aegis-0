@@ -187,4 +187,6 @@ data class AegisShellState(
     val isLockedWithPin: Boolean = false,
     val isDuressMode: Boolean = false,
     val pinUnlockError: String? = null,
+    val useImperialUnits: Boolean = false,
+    val showSettingsSheet: Boolean = false,
 )

@@ -12,6 +12,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,8 +30,11 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -40,6 +44,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Mic
@@ -54,7 +59,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -62,10 +67,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
@@ -76,6 +87,7 @@ import com.example.R
 import com.example.agent.InferenceBackend
 import com.example.agent.LlmEngineState
 import com.example.agent.LlmFailureReason
+import com.example.ui.components.FloatingDockReservedHeight
 import com.example.ui.components.GlassBoxToolCard
 import com.example.ui.components.TelemetryBentoGrid
 import com.example.ui.components.TransmitConfirmationCard
@@ -119,6 +131,7 @@ fun CommandScreen(
     onVoiceTranscript: (String) -> Unit,
     onVoiceListeningChanged: (Boolean) -> Unit,
     onDockVisibilityChange: (Boolean) -> Unit,
+    dockVisible: Boolean = state.dockVisible,
     modifier: Modifier = Modifier,
 ) {
     val colors = AegisTheme.colors
@@ -126,22 +139,18 @@ fun CommandScreen(
     val context = LocalContext.current
     val listState = rememberLazyListState()
 
-    // Scroll direction detection for floating dock auto-hide (§5.1)
-    var previousIndex by remember { mutableIntStateOf(0) }
-    var previousOffset by remember { mutableIntStateOf(0) }
-    val scrollDelta by remember {
-        derivedStateOf {
-            val idx = listState.firstVisibleItemIndex
-            val off = listState.firstVisibleItemScrollOffset
-            val delta = if (idx != previousIndex) idx - previousIndex else off - previousOffset
-            previousIndex = idx
-            previousOffset = off
-            delta
-        }
-    }
-    LaunchedEffect(scrollDelta) {
-        if (scrollDelta > 16) onDockVisibilityChange(false)
-        else if (scrollDelta < -16) onDockVisibilityChange(true)
+    // Scroll direction detection for floating dock auto-hide (side-effect free via snapshotFlow)
+    LaunchedEffect(listState) {
+        var previousIndex = listState.firstVisibleItemIndex
+        var previousOffset = listState.firstVisibleItemScrollOffset
+        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+            .collect { (idx, off) ->
+                val delta = if (idx != previousIndex) (idx - previousIndex) * 100 else off - previousOffset
+                previousIndex = idx
+                previousOffset = off
+                if (delta > 16) onDockVisibilityChange(false)
+                else if (delta < -16) onDockVisibilityChange(true)
+            }
     }
 
     // Camera capture launcher (CAMERA permission gated just-in-time)
@@ -210,437 +219,559 @@ fun CommandScreen(
         runCatching { context.startActivity(intent) }
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 1.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 760.dp)
+                .padding(horizontal = 12.dp)
+                .imePadding(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    "AEGIS-0  /  FIELD SYSTEM",
-                    style = type.log.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.25.sp),
-                    color = colors.primary,
-                )
-                Text("Command", style = type.heading.copy(fontSize = 22.sp), color = colors.textPrimary)
-            }
-            Spacer(Modifier.weight(1f))
-            val aiReady = state.llmState is LlmEngineState.Ready
-            Row(
-                modifier = Modifier
-                    .clip(AegisShapes.Pill)
-                    .background(if (aiReady) colors.secondaryTint else colors.surfaceContainerHigh)
-                    .border(AegisShapes.BorderWidth, if (aiReady) colors.secondary.copy(alpha = 0.5f) else colors.outlineSubtle, AegisShapes.Pill)
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-            ) {
-                Box(
-                    Modifier.size(7.dp).clip(CircleShape).background(if (aiReady) colors.secondary else colors.primary),
-                )
-                Text(
-                    if (aiReady) "AI READY" else "OFFLINE",
-                    style = type.log.copy(fontWeight = FontWeight.Bold),
-                    color = if (aiReady) colors.secondary else colors.textSecondary,
-                )
-            }
-        }
-
-        // 1. Compact 2x2 Bento Telemetry Strip
-        TelemetryBentoGrid(
-            telemetry = state.telemetry,
-            onTileClick = { onOpenStatusSheet(StatusSheetKind.GNSS) },
-            onFixPermissionClick = { openAppSettings() },
-            modifier = Modifier.padding(top = 8.dp),
-        )
-
-        // 2. Non-intrusive Model / Safety / Low-light Banners
-        if (state.showSafetyBanner) {
+            // Compact Tactical Header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(AegisShapes.Pill)
-                    .background(colors.surfaceContainerLow)
-                    .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.Pill)
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                    .testTag("safety_framing_banner"),
+                    .padding(top = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(
-                    text = stringResource(id = R.string.safety_disclaimer),
-                    style = type.log,
-                    color = colors.textSecondary,
-                    modifier = Modifier.weight(1f),
-                )
-                if (state.emergencyDialAvailable) {
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = "AEGIS-0  •  AUTONOMOUS FIELD AI",
+                        style = type.log.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp),
+                        color = colors.primary,
+                    )
+                    Text(
+                        text = "Command",
+                        style = type.heading,
+                        color = colors.textPrimary,
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                val aiReady = state.llmState is LlmEngineState.Ready
+                Row(
+                    modifier = Modifier
+                        .clip(AegisShapes.Capsule)
+                        .background(if (aiReady) colors.secondaryTint else colors.surfaceContainerHigh)
+                        .border(
+                            AegisShapes.BorderWidth,
+                            if (aiReady) colors.secondary.copy(alpha = 0.55f) else colors.outlineSubtle,
+                            AegisShapes.Capsule,
+                        )
+                        .clickable { onOpenStatusSheet(StatusSheetKind.AI_ENGINE) }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(if (aiReady) colors.secondary else colors.primary),
+                    )
+                    Text(
+                        text = if (aiReady) "GEMMA READY" else "OFFLINE TOOLS",
+                        style = type.log.copy(fontWeight = FontWeight.Bold),
+                        color = if (aiReady) colors.secondary else colors.textSecondary,
+                    )
+                }
+            }
+
+            // 1. Compact Expandable Telemetry Ribbon (frees ~120dp vertical viewport for chat)
+            TelemetryBentoGrid(
+                telemetry = state.telemetry,
+                onTileClick = { onOpenStatusSheet(StatusSheetKind.GNSS) },
+                onFixPermissionClick = { openAppSettings() },
+                useImperialUnits = state.useImperialUnits,
+                compactExpandable = true,
+            )
+
+            // 2. Single Consolidated Priority Banner (replaces stacking 3 separate banners)
+            when {
+                state.suggestNightRedLowLight && !state.nightRedMode -> {
                     Row(
                         modifier = Modifier
-                            .defaultMinSize(minHeight = 48.dp)
-                            .clip(AegisShapes.Pill)
-                            .background(colors.errorTint)
-                            .border(AegisShapes.BorderWidth, colors.error, AegisShapes.Pill)
-                            .clickable {
-                                val dial = Intent(Intent.ACTION_DIAL, Uri.parse("tel:112"))
-                                runCatching { context.startActivity(dial) }
-                            }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                            .testTag("emergency_dial_button"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Icon(Icons.Filled.PhoneInTalk, contentDescription = "Emergency dial", tint = colors.error, modifier = Modifier.size(16.dp))
-                        Text("SOS Call", style = type.log.copy(fontWeight = FontWeight.Bold), color = colors.error)
-                    }
-                }
-                IconButton(onClick = onDismissSafetyBanner, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Filled.Close, contentDescription = "Dismiss notice", tint = colors.textSecondary, modifier = Modifier.size(16.dp))
-                }
-            }
-        }
-
-        if (state.suggestNightRedLowLight && !state.nightRedMode) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(AegisShapes.Pill)
-                    .background(colors.primaryTint)
-                    .border(AegisShapes.BorderWidth, colors.primary, AegisShapes.Pill)
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                    .testTag("low_light_night_red_banner"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(Icons.Filled.NightsStay, contentDescription = null, tint = colors.primary, modifier = Modifier.size(18.dp))
-                Text(
-                    "Low light (<5 lux). Enable Night-Red mode?",
-                    style = type.label,
-                    color = colors.textPrimary,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    "Enable",
-                    style = type.label.copy(fontWeight = FontWeight.Bold),
-                    color = colors.primary,
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = 48.dp)
-                        .clickable { onEnableNightRed() }
-                        .padding(horizontal = 8.dp, vertical = 12.dp)
-                        .testTag("enable_night_red_suggestion"),
-                )
-                IconButton(onClick = onDismissNightRedSuggestion, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Filled.Close, contentDescription = "Dismiss low light prompt", tint = colors.textSecondary, modifier = Modifier.size(16.dp))
-                }
-            }
-        }
-
-        state.modelBannerMessage?.let { bannerMsg ->
-            val isError = state.llmState is LlmEngineState.Failed
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(AegisShapes.Pill)
-                    .background(if (isError) colors.errorTint else colors.primaryTint)
-                    .border(
-                        AegisShapes.BorderWidth,
-                        if (isError) colors.error else colors.primary,
-                        AegisShapes.Pill,
-                    )
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                    .testTag("model_state_banner"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = bannerMsg,
-                    style = type.label,
-                    color = colors.textPrimary,
-                    modifier = Modifier.weight(1f),
-                )
-                if (isError) {
-                    Text(
-                        text = "Provisioning",
-                        style = type.label.copy(fontWeight = FontWeight.Bold),
-                        color = colors.primary,
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 48.dp)
-                            .clickable(onClick = onOpenProvisioning)
-                            .padding(horizontal = 8.dp, vertical = 12.dp)
-                            .testTag("banner_open_provisioning"),
-                    )
-                }
-            }
-        }
-
-        // 3. Explicit Radio Transmit Confirmation Gate (§8)
-        state.pendingTransmitConfirmation?.let { pending ->
-            TransmitConfirmationCard(pending = pending)
-        }
-
-        // 4. Streaming Chat + Glass-Box Tool Cards
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .testTag("command_chat_list"),
-            contentPadding = PaddingValues(vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (state.chatItems.isEmpty()) {
-                item(key = "empty_state") {
-                    Column(
-                        modifier = Modifier
                             .fillMaxWidth()
-                            .clip(AegisShapes.BentoTile)
-                            .background(colors.surfaceContainerLow)
-                            .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.BentoTile)
-                            .padding(16.dp)
-                            .testTag("command_empty_state"),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                            .clip(AegisShapes.Pill)
+                            .background(colors.primaryTint)
+                            .border(AegisShapes.BorderWidth, colors.primary.copy(alpha = 0.65f), AegisShapes.Pill)
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .testTag("low_light_night_red_banner"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        Icon(Icons.Filled.NightsStay, contentDescription = null, tint = colors.primary, modifier = Modifier.size(16.dp))
                         Text(
-                            text = "OFFLINE COMMAND READY",
+                            "Low light (<5 lux). Enable Night-Red?",
+                            style = type.label,
+                            color = colors.textPrimary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            "Enable",
                             style = type.label.copy(fontWeight = FontWeight.Bold),
                             color = colors.primary,
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .clickable { onEnableNightRed() }
+                                .padding(horizontal = 8.dp, vertical = 14.dp)
+                                .testTag("enable_night_red_suggestion"),
                         )
+                        IconButton(onClick = onDismissNightRedSuggestion, modifier = Modifier.size(48.dp)) {
+                            Icon(Icons.Filled.Close, contentDescription = "Dismiss low light prompt", tint = colors.textSecondary, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+
+                state.modelBannerMessage != null -> {
+                    val isError = state.llmState is LlmEngineState.Failed
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(AegisShapes.Pill)
+                            .background(if (isError) colors.errorTint else colors.primaryTint)
+                            .border(
+                                AegisShapes.BorderWidth,
+                                if (isError) colors.error.copy(alpha = 0.7f) else colors.primary.copy(alpha = 0.6f),
+                                AegisShapes.Pill,
+                            )
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .testTag("model_state_banner"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         Text(
-                            text = "Ask Gemma 4 about water, bearings, first-aid procedures, or radio check-ins. Hardware tool calls appear transparently inline.",
-                            style = type.body,
+                            text = state.modelBannerMessage,
+                            style = type.label,
                             color = colors.textPrimary,
+                            modifier = Modifier.weight(1f),
                         )
-                        if (state.llmState is LlmEngineState.Failed) {
-                            Box(
+                        if (isError) {
+                            Text(
+                                text = "Setup",
+                                style = type.label.copy(fontWeight = FontWeight.Bold),
+                                color = colors.primary,
                                 modifier = Modifier
-                                    .defaultMinSize(minHeight = 56.dp)
-                                    .clip(AegisShapes.Pill)
-                                    .background(colors.primary)
+                                    .defaultMinSize(minHeight = 48.dp)
                                     .clickable(onClick = onOpenProvisioning)
-                                    .padding(horizontal = 16.dp, vertical = 12.dp)
-                                    .testTag("empty_open_provisioning"),
-                                contentAlignment = Alignment.Center,
+                                    .padding(horizontal = 8.dp, vertical = 14.dp)
+                                    .testTag("banner_open_provisioning"),
+                            )
+                        }
+                    }
+                }
+
+                state.showSafetyBanner -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(AegisShapes.Pill)
+                            .background(colors.surfaceContainerLow)
+                            .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.Pill)
+                            .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
+                            .testTag("safety_framing_banner"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = stringResource(id = R.string.safety_disclaimer),
+                            style = type.log,
+                            color = colors.textSecondary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (state.emergencyDialAvailable) {
+                            Row(
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .clip(AegisShapes.Capsule)
+                                    .background(colors.errorTint)
+                                    .border(AegisShapes.BorderWidth, colors.error, AegisShapes.Capsule)
+                                    .clickable {
+                                        val dial = Intent(Intent.ACTION_DIAL, Uri.parse("tel:112"))
+                                        runCatching { context.startActivity(dial) }
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    .testTag("emergency_dial_button"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                Text(
-                                    "Open Offline Provisioning Checklist",
-                                    style = type.label.copy(fontWeight = FontWeight.Bold),
-                                    color = colors.onPrimary,
-                                )
+                                Icon(Icons.Filled.PhoneInTalk, contentDescription = "Emergency dial", tint = colors.error, modifier = Modifier.size(15.dp))
+                                Text("112", style = type.log.copy(fontWeight = FontWeight.Bold), color = colors.error)
                             }
+                        }
+                        IconButton(onClick = onDismissSafetyBanner, modifier = Modifier.size(48.dp)) {
+                            Icon(Icons.Filled.Close, contentDescription = "Dismiss notice", tint = colors.textSecondary, modifier = Modifier.size(16.dp))
                         }
                     }
                 }
             }
 
-            items(state.chatItems, key = { it.id }) { item ->
-                when (item) {
-                    is ChatItem.UserMessage -> {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth(0.86f)
-                                    .clip(AegisShapes.BentoTile)
-                                    .background(colors.surfaceContainerHigh)
-                                    .border(AegisShapes.BorderWidth, colors.primary.copy(alpha = 0.45f), AegisShapes.BentoTile)
-                                    .padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                if (item.hasImageAttachment) {
-                                    Text("[Image attached]", style = type.log, color = colors.primary)
-                                }
-                                Text(item.text, style = type.body, color = colors.textPrimary)
-                            }
-                        }
-                    }
+            // 3. Explicit Radio Transmit Confirmation Gate
+            state.pendingTransmitConfirmation?.let { pending ->
+                TransmitConfirmationCard(pending = pending)
+            }
 
-                    is ChatItem.ToolCard -> {
-                        GlassBoxToolCard(
-                            call = item.call,
-                            onFixAction = { errorCode, _ ->
-                                if (errorCode == "permission_denied") openAppSettings()
-                                else onOpenProvisioning()
-                            },
-                        )
-                    }
-
-                    is ChatItem.AssistantMessage -> {
-                        AssistantMessageBubble(
-                            msg = item,
-                            availableRamMb = state.availableRamMb,
-                            onStop = onStopGeneration,
+            // 4. Streaming Chat + Glass-Box Tool Cards + Tactical Hero Empty State
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .testTag("command_chat_list"),
+                contentPadding = PaddingValues(vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (state.chatItems.isEmpty()) {
+                    item(key = "empty_state") {
+                        CommandHeroEmptyCard(
+                            llmFailed = state.llmState is LlmEngineState.Failed,
+                            nightRedMode = state.nightRedMode,
                             onOpenProvisioning = onOpenProvisioning,
                         )
                     }
                 }
-            }
-        }
 
-        // 5. Quick-Action Chips + Multimodal Composer (Bottom thumb zone)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            QUICK_CHIPS.forEach { chip ->
-                Box(
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = 48.dp)
-                        .clip(AegisShapes.Pill)
-                        .background(colors.surfaceContainerHigh)
-                        .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.Pill)
-                        .clickable { onQuickChipClick(chip.prompt) }
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
-                        .testTag("quick_chip_${chip.label.lowercase().replace(" ", "_").replace("/", "_")}"),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = chip.label,
-                        style = type.label.copy(fontWeight = FontWeight.Medium),
-                        color = colors.textPrimary,
-                    )
+                items(state.chatItems, key = { it.id }) { item ->
+                    when (item) {
+                        is ChatItem.UserMessage -> {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.84f)
+                                        .clip(AegisShapes.BentoTile)
+                                        .background(
+                                            Brush.linearGradient(
+                                                listOf(
+                                                    colors.surfaceElevated,
+                                                    colors.surfaceContainerHigh,
+                                                ),
+                                            ),
+                                        )
+                                        .border(AegisShapes.BorderWidth, colors.primary.copy(alpha = 0.45f), AegisShapes.BentoTile)
+                                        .padding(13.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    if (item.hasImageAttachment) {
+                                        Text("[Photo attached]", style = type.log.copy(fontWeight = FontWeight.Bold), color = colors.primary)
+                                    }
+                                    Text(item.text, style = type.body, color = colors.textPrimary)
+                                }
+                            }
+                        }
+
+                        is ChatItem.ToolCard -> {
+                            GlassBoxToolCard(
+                                call = item.call,
+                                onFixAction = { errorCode, _ ->
+                                    if (errorCode == "permission_denied") openAppSettings()
+                                    else onOpenProvisioning()
+                                },
+                            )
+                        }
+
+                        is ChatItem.AssistantMessage -> {
+                            AssistantMessageBubble(
+                                msg = item,
+                                availableRamMb = state.availableRamMb,
+                                onStop = onStopGeneration,
+                                onOpenProvisioning = onOpenProvisioning,
+                            )
+                        }
+                    }
                 }
             }
-        }
 
-        if (state.pendingImageBytes != null) {
+            // 5. Quick-Action Chips
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(AegisShapes.Pill)
-                    .background(colors.primaryTint)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
-                Text(
-                    "Photo ready (${state.pendingImageBytes.size / 1024} KB) — ID with safety caveat",
-                    style = type.log,
-                    color = colors.primary,
-                )
-                IconButton(onClick = { onAttachImage(null) }, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Filled.Close, contentDescription = "Remove image", tint = colors.primary)
+                QUICK_CHIPS.forEach { chip ->
+                    Box(
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .clip(AegisShapes.Capsule)
+                            .background(colors.surfaceContainerHigh.copy(alpha = 0.92f))
+                            .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.Capsule)
+                            .clickable { onQuickChipClick(chip.prompt) }
+                            .padding(horizontal = 13.dp, vertical = 10.dp)
+                            .testTag("quick_chip_${chip.label.lowercase().replace(" ", "_").replace("/", "_")}"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = chip.label,
+                            style = type.label.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.textPrimary,
+                        )
+                    }
+                }
+            }
+
+            if (state.pendingImageBytes != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(AegisShapes.Pill)
+                        .background(colors.primaryTint)
+                        .border(AegisShapes.BorderWidth, colors.primary.copy(alpha = 0.45f), AegisShapes.Pill)
+                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        "Photo attached (${state.pendingImageBytes.size / 1024} KB) — safety caveat active",
+                        style = type.log.copy(fontWeight = FontWeight.Bold),
+                        color = colors.primary,
+                    )
+                    IconButton(onClick = { onAttachImage(null) }, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Filled.Close, contentDescription = "Remove image", tint = colors.primary)
+                    }
+                }
+            }
+
+            // 6. Floating Expressive Multimodal Composer (clears dock + nav bar cleanly)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(if (dockVisible) Modifier.padding(bottom = FloatingDockReservedHeight) else Modifier.navigationBarsPadding().padding(bottom = 10.dp))
+                    .clip(AegisShapes.CardHero)
+                    .background(colors.surfaceContainerLow.copy(alpha = 0.96f))
+                    .border(AegisShapes.BorderWidth, colors.outlineHighlight, AegisShapes.CardHero)
+                    .padding(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                IconButton(
+                    onClick = {
+                        val hasCam = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.CAMERA,
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (hasCam) cameraCaptureLauncher.launch(null)
+                        else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                    },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(colors.surfaceContainerHigh)
+                        .testTag("composer_camera_button"),
+                ) {
+                    Icon(Icons.Filled.CameraAlt, contentDescription = "Capture photo for assessment", tint = colors.textPrimary, modifier = Modifier.size(20.dp))
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(
+                            when {
+                                !state.isOnDeviceSpeechAvailable -> colors.surfaceContainerLow
+                                state.isVoiceListening -> colors.primaryTint
+                                else -> colors.surfaceContainerHigh
+                            },
+                        )
+                        .border(
+                            AegisShapes.BorderWidth,
+                            if (state.isVoiceListening) colors.primary else Color.Transparent,
+                            CircleShape,
+                        )
+                        .pointerInput(state.isOnDeviceSpeechAvailable) {
+                            if (!state.isOnDeviceSpeechAvailable) return@pointerInput
+                            detectTapGestures(
+                                onPress = {
+                                    val hasMic = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.RECORD_AUDIO,
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (!hasMic) {
+                                        audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    } else if (speechRecognizer != null) {
+                                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                                        }
+                                        speechRecognizer.startListening(intent)
+                                        tryAwaitRelease()
+                                        speechRecognizer.stopListening()
+                                    }
+                                },
+                            )
+                        }
+                        .testTag("composer_mic_hold_button"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (state.isOnDeviceSpeechAvailable) Icons.Filled.Mic else Icons.Filled.MicOff,
+                        contentDescription = if (state.isOnDeviceSpeechAvailable) {
+                            "Hold to speak (offline)"
+                        } else {
+                            "Offline speech recognition unavailable on device"
+                        },
+                        tint = if (state.isOnDeviceSpeechAvailable) colors.textPrimary else colors.textSecondary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (state.composerText.isEmpty()) {
+                        Text(
+                            text = stringResource(id = R.string.command_input_hint),
+                            style = type.body,
+                            color = colors.textSecondary,
+                        )
+                    }
+                    BasicTextField(
+                        value = state.composerText,
+                        onValueChange = onComposerChanged,
+                        textStyle = type.body.copy(color = colors.textPrimary),
+                        cursorBrush = SolidColor(colors.primary),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("composer_text_input"),
+                    )
+                }
+
+                IconButton(
+                    onClick = onSubmitMessage,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(colors.primary)
+                        .testTag("composer_send_button"),
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send command", tint = colors.onPrimary, modifier = Modifier.size(20.dp))
                 }
             }
         }
+    }
+}
 
-        Row(
+@Composable
+private fun CommandHeroEmptyCard(
+    llmFailed: Boolean,
+    nightRedMode: Boolean,
+    onOpenProvisioning: () -> Unit,
+) {
+    val colors = AegisTheme.colors
+    val type = AegisTheme.typography
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(AegisShapes.CardHero)
+            .background(colors.surfaceContainerLow)
+            .border(
+                AegisShapes.BorderWidth,
+                Brush.horizontalGradient(
+                    listOf(
+                        colors.primary.copy(alpha = 0.45f),
+                        colors.outlineSubtle,
+                        colors.secondary.copy(alpha = 0.35f),
+                    ),
+                ),
+                AegisShapes.CardHero,
+            )
+            .testTag("command_empty_state"),
+    ) {
+        Image(
+            painter = painterResource(id = R.drawable.img_aegis_command_hero_1796380246470),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            colorFilter = if (nightRedMode) {
+                ColorFilter.colorMatrix(
+                    ColorMatrix(
+                        floatArrayOf(
+                            0.55f, 0f, 0f, 0f, 0f,
+                            0f, 0.08f, 0f, 0f, 0f,
+                            0f, 0f, 0.08f, 0f, 0f,
+                            0f, 0f, 0f, 0.65f, 0f,
+                        ),
+                    ),
+                )
+            } else {
+                null
+            },
+            modifier = Modifier
+                .matchParentSize(),
+        )
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            colors.surfaceBase.copy(alpha = 0.92f),
+                            colors.surfaceBase.copy(alpha = 0.72f),
+                            colors.surfaceBase.copy(alpha = 0.25f),
+                        ),
+                    ),
+                ),
+        )
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = if (state.dockVisible) 92.dp else 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            IconButton(
-                onClick = {
-                    val hasCam = ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.CAMERA,
-                    ) == PackageManager.PERMISSION_GRANTED
-                    if (hasCam) cameraCaptureLauncher.launch(null)
-                    else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                },
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
-                    .defaultMinSize(minWidth = 56.dp, minHeight = 56.dp)
-                    .clip(AegisShapes.Pill)
-                    .background(colors.surfaceContainerHigh)
-                    .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.Pill)
-                    .testTag("composer_camera_button"),
+                    .clip(AegisShapes.Capsule)
+                    .background(colors.primaryTint)
+                    .border(AegisShapes.BorderWidth, colors.primary.copy(alpha = 0.5f), AegisShapes.Capsule)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
             ) {
-                Icon(Icons.Filled.CameraAlt, contentDescription = "Capture photo for assessment", tint = colors.textPrimary)
-            }
-
-            Box(
-                modifier = Modifier
-                    .defaultMinSize(minWidth = 56.dp, minHeight = 56.dp)
-                    .clip(AegisShapes.Pill)
-                    .background(
-                        if (!state.isOnDeviceSpeechAvailable) colors.surfaceContainerLow
-                        else if (state.isVoiceListening) colors.primaryTint
-                        else colors.surfaceContainerHigh,
-                    )
-                    .border(
-                        AegisShapes.BorderWidth,
-                        if (state.isVoiceListening) colors.primary else colors.outlineSubtle,
-                        AegisShapes.Pill,
-                    )
-                    .pointerInput(state.isOnDeviceSpeechAvailable) {
-                        if (!state.isOnDeviceSpeechAvailable) return@pointerInput
-                        detectTapGestures(
-                            onPress = {
-                                val hasMic = ContextCompat.checkSelfPermission(
-                                    context,
-                                    Manifest.permission.RECORD_AUDIO,
-                                ) == PackageManager.PERMISSION_GRANTED
-                                if (!hasMic) {
-                                    audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                } else if (speechRecognizer != null) {
-                                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                        putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-                                    }
-                                    speechRecognizer.startListening(intent)
-                                    tryAwaitRelease()
-                                    speechRecognizer.stopListening()
-                                }
-                            },
-                        )
-                    }
-                    .testTag("composer_mic_hold_button"),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = if (state.isOnDeviceSpeechAvailable) Icons.Filled.Mic else Icons.Filled.MicOff,
-                    contentDescription = if (state.isOnDeviceSpeechAvailable) {
-                        "Hold to speak (offline)"
-                    } else {
-                        "Offline speech recognition unavailable on device"
-                    },
-                    tint = if (state.isOnDeviceSpeechAvailable) colors.textPrimary else colors.textSecondary,
+                Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = colors.primary, modifier = Modifier.size(13.dp))
+                Text(
+                    text = "ZERO-INTERNET COMMAND READY",
+                    style = type.log.copy(fontWeight = FontWeight.Bold),
+                    color = colors.primary,
                 )
             }
 
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .defaultMinSize(minHeight = 56.dp)
-                    .clip(AegisShapes.Pill)
-                    .background(colors.surfaceContainerLow)
-                    .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.Pill)
-                    .padding(horizontal = 14.dp, vertical = 14.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                if (state.composerText.isEmpty()) {
+            Text(
+                text = "Local AI + Live Hardware Tools",
+                style = type.heading,
+                color = colors.textPrimary,
+            )
+
+            Text(
+                text = "Query offline water sources, compass bearings, survival manuals, or mesh SOS drafts. Every sensor call appears inline.",
+                style = type.body,
+                color = colors.textSecondary,
+                modifier = Modifier.fillMaxWidth(0.84f),
+            )
+
+            if (llmFailed) {
+                Box(
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 52.dp)
+                        .clip(AegisShapes.Pill)
+                        .background(colors.primary)
+                        .clickable(onClick = onOpenProvisioning)
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .testTag("empty_open_provisioning"),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Text(
-                        text = stringResource(id = R.string.command_input_hint),
-                        style = type.body,
-                        color = colors.textSecondary,
+                        "Open Offline Provisioning Checklist",
+                        style = type.label.copy(fontWeight = FontWeight.Bold),
+                        color = colors.onPrimary,
                     )
                 }
-                BasicTextField(
-                    value = state.composerText,
-                    onValueChange = onComposerChanged,
-                    textStyle = type.body.copy(color = colors.textPrimary),
-                    cursorBrush = SolidColor(colors.primary),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("composer_text_input"),
-                )
-            }
-
-            IconButton(
-                onClick = onSubmitMessage,
-                modifier = Modifier
-                    .defaultMinSize(minWidth = 56.dp, minHeight = 56.dp)
-                    .clip(AegisShapes.Pill)
-                    .background(colors.primary)
-                    .testTag("composer_send_button"),
-            ) {
-                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send command", tint = colors.onPrimary)
             }
         }
     }
@@ -674,7 +805,7 @@ private fun AssistantMessageBubble(
         if (msg.showUnverifiedVaultTag) {
             Row(
                 modifier = Modifier
-                    .clip(AegisShapes.Pill)
+                    .clip(AegisShapes.Capsule)
                     .background(colors.warningTint)
                     .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -696,7 +827,7 @@ private fun AssistantMessageBubble(
         if (msg.isThinking) {
             Text(
                 text = String.format(Locale.US, "thinking… %.1fs", msg.thinkingElapsedSec),
-                style = type.log,
+                style = type.log.copy(fontWeight = FontWeight.Bold),
                 color = colors.primary,
             )
         }
@@ -736,13 +867,13 @@ private fun AssistantMessageBubble(
                 msg.citations.forEach { cite ->
                     Row(
                         modifier = Modifier
-                            .clip(AegisShapes.Pill)
+                            .clip(AegisShapes.Capsule)
                             .background(colors.secondaryTint)
                             .padding(horizontal = 8.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null, tint = colors.secondary, modifier = Modifier.size(14.dp))
+                        Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null, tint = colors.secondary, modifier = Modifier.size(13.dp))
                         Text(
                             text = "[${cite.source} §${cite.section} p.${cite.page}]",
                             style = type.log,
@@ -767,7 +898,7 @@ private fun AssistantMessageBubble(
                     }
                     msg.backendUsed?.let {
                         if (isNotEmpty()) append(" • ")
-                        append("backend: ${it.name}")
+                        append(it.name)
                     }
                 }
                 Text(text = stats, style = type.log, color = colors.textSecondary)
@@ -776,11 +907,11 @@ private fun AssistantMessageBubble(
                     Row(
                         modifier = Modifier
                             .defaultMinSize(minHeight = 48.dp)
-                            .clip(AegisShapes.Pill)
+                            .clip(AegisShapes.Capsule)
                             .background(colors.errorTint)
-                            .border(AegisShapes.BorderWidth, colors.error, AegisShapes.Pill)
+                            .border(AegisShapes.BorderWidth, colors.error, AegisShapes.Capsule)
                             .clickable(onClick = onStop)
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
                             .testTag("stop_generation_button"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -818,22 +949,7 @@ private fun CommandPreviewHarness(state: AegisShellState) {
     }
 }
 
-@Preview(name = "Command - Loading", showBackground = true)
-@Composable
-private fun PreviewCommandLoading() {
-    CommandPreviewHarness(
-        AegisShellState(
-            llmState = LlmEngineState.Loading("gemma-4-E2B-it.litertlm", InferenceBackend.GPU),
-            modelBannerMessage = "Loading Gemma 4 (GPU)…",
-            chatItems = listOf(
-                ChatItem.UserMessage("u1", "Where is nearest water?"),
-                ChatItem.AssistantMessage("a1", "", isStreaming = true, isThinking = true, thinkingElapsedSec = 1.4f),
-            ),
-        ),
-    )
-}
-
-@Preview(name = "Command - Empty", showBackground = true)
+@Preview(name = "Command - Empty Hero", showBackground = true)
 @Composable
 private fun PreviewCommandEmpty() {
     CommandPreviewHarness(
@@ -887,38 +1003,6 @@ private fun PreviewCommandErrorAndTools() {
                     citations = listOf(RagCitation("FM 21-76", "4.2", 113)),
                 ),
             ),
-        ),
-    )
-}
-
-@Preview(name = "Command - RF-Silent + Low Battery + Night Red", showBackground = true)
-@Composable
-private fun PreviewCommandRfSilentLowBatteryNightRed() {
-    CommandPreviewHarness(
-        AegisShellState(
-            isRfSilent = true,
-            nightRedMode = true,
-            batteryPct = 11,
-            powerProfile = PowerProfile.SURVIVAL,
-            telemetry = TelemetrySnapshot(mode = TelemetryMode.PERMISSION_DENIED, barometerAvailable = false),
-            chatItems = listOf(
-                ChatItem.AssistantMessage(
-                    id = "a2",
-                    text = "Apply direct pressure with clean gauze.",
-                    showUnverifiedVaultTag = true,
-                ),
-            ),
-        ),
-    )
-}
-
-@Preview(name = "Command - 200% Font Scale", showBackground = true, fontScale = 2.0f)
-@Composable
-private fun PreviewCommandLargeFont() {
-    CommandPreviewHarness(
-        AegisShellState(
-            llmState = LlmEngineState.Ready("model", InferenceBackend.CPU),
-            modelBannerMessage = "Fell back to CPU (slower)",
         ),
     )
 }

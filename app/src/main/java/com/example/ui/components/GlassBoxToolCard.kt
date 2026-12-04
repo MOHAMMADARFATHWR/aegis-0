@@ -14,8 +14,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
@@ -35,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -60,8 +63,8 @@ fun GlassBoxToolCard(
     var expanded by remember { mutableStateOf(false) }
 
     val borderColor = when {
-        !call.isComplete -> colors.primary.copy(alpha = 0.6f)
-        !call.ok -> colors.error
+        !call.isComplete -> colors.primary.copy(alpha = 0.55f)
+        !call.ok -> colors.error.copy(alpha = 0.7f)
         else -> colors.outlineSubtle
     }
     val statusTint = when {
@@ -78,27 +81,41 @@ fun GlassBoxToolCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(AegisShapes.Pill)
-            .background(colors.surfaceContainerLow)
-            .border(AegisShapes.BorderWidth, borderColor, AegisShapes.Pill)
+            .clip(AegisShapes.BentoTile)
+            .background(
+                Brush.horizontalGradient(
+                    listOf(
+                        statusTint.copy(alpha = 0.08f),
+                        colors.surfaceContainerLow,
+                    ),
+                ),
+            )
+            .border(AegisShapes.BorderWidth, borderColor, AegisShapes.BentoTile)
             .testTag("glass_box_tool_${call.toolName}"),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = 56.dp)
+                .defaultMinSize(minHeight = 52.dp)
                 .clickable { expanded = !expanded }
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(26.dp)
+                    .clip(AegisShapes.Capsule)
+                    .background(statusTint),
+            )
             Icon(
                 imageVector = statusIcon,
                 contentDescription = if (call.ok) "Tool succeeded" else "Tool failed",
                 tint = statusTint,
                 modifier = Modifier.size(18.dp),
             )
-            Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 val latencyPart = call.latencyMs?.let { " • ${it}ms" }.orEmpty()
                 Text(
                     text = "${call.toolName}$latencyPart",
@@ -115,11 +132,11 @@ fun GlassBoxToolCard(
                 Box(
                     modifier = Modifier
                         .defaultMinSize(minHeight = 48.dp)
-                        .clip(AegisShapes.Pill)
+                        .clip(AegisShapes.Capsule)
                         .background(colors.errorTint)
-                        .border(AegisShapes.BorderWidth, colors.error, AegisShapes.Pill)
+                        .border(AegisShapes.BorderWidth, colors.error, AegisShapes.Capsule)
                         .clickable { onFixAction(call.errorCode.orEmpty(), call.fixAction) }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
                         .testTag("tool_fix_button_${call.toolName}"),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -142,7 +159,7 @@ fun GlassBoxToolCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(colors.surfaceBase)
+                    .background(colors.surfaceBase.copy(alpha = 0.9f))
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -174,9 +191,9 @@ fun TransmitConfirmationCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(AegisShapes.BentoTile)
+            .clip(AegisShapes.CardHero)
             .background(colors.errorTint)
-            .border(AegisShapes.BorderWidth, colors.error, AegisShapes.BentoTile)
+            .border(1.5.dp, colors.error, AegisShapes.CardHero)
             .padding(16.dp)
             .testTag("transmit_confirmation_card"),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -192,7 +209,7 @@ fun TransmitConfirmationCard(
             )
             Text(
                 text = "CONFIRM RADIO TRANSMIT (${pending.channel.uppercase()} • ${pending.priority.uppercase()})",
-                style = type.label.copy(fontWeight = FontWeight.Bold),
+                style = type.log.copy(fontWeight = FontWeight.Bold),
                 color = colors.error,
             )
         }
@@ -203,12 +220,12 @@ fun TransmitConfirmationCard(
         )
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .defaultMinSize(minHeight = 56.dp)
+                    .defaultMinSize(minHeight = 52.dp)
                     .clip(AegisShapes.Pill)
                     .background(colors.surfaceContainerHigh)
                     .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.Pill)
@@ -222,7 +239,7 @@ fun TransmitConfirmationCard(
             Box(
                 modifier = Modifier
                     .weight(1.4f)
-                    .defaultMinSize(minHeight = 56.dp)
+                    .defaultMinSize(minHeight = 52.dp)
                     .clip(AegisShapes.Pill)
                     .background(colors.error)
                     .pointerInput(pending) {
@@ -232,7 +249,7 @@ fun TransmitConfirmationCard(
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             val job = scope.launch {
                                 val steps = 24
-                                val stepMs = 50L // 1.2 s hold
+                                val stepMs = 50L
                                 for (i in 1..steps) {
                                     delay(stepMs)
                                     holdProgress = i / steps.toFloat()
@@ -290,45 +307,6 @@ private fun PreviewGlassBoxSuccess() {
                 latencyMs = 38,
                 isComplete = true,
                 ok = true,
-            ),
-            onFixAction = { _, _ -> },
-        )
-    }
-}
-
-@Preview(name = "GlassBox - Error with Fix", showBackground = true)
-@Composable
-private fun PreviewGlassBoxError() {
-    AegisTheme {
-        GlassBoxToolCard(
-            call = GlassBoxToolCall(
-                id = "2",
-                toolName = "get_device_telemetry",
-                argsJson = "{}",
-                resultJson = """{"ok":false,"error":{"code":"permission_denied"}}""",
-                summary = "Error: permission_denied",
-                latencyMs = 4,
-                isComplete = true,
-                ok = false,
-                errorCode = "permission_denied",
-                fixAction = "Grant Fine Location permission in App Settings.",
-            ),
-            onFixAction = { _, _ -> },
-        )
-    }
-}
-
-@Preview(name = "GlassBox - Loading Night Red", showBackground = true)
-@Composable
-private fun PreviewGlassBoxLoadingNightRed() {
-    AegisTheme(nightRedMode = true) {
-        GlassBoxToolCard(
-            call = GlassBoxToolCall(
-                id = "3",
-                toolName = "get_compass_heading",
-                argsJson = """{"reference":"true"}""",
-                summary = "Reading rotation vector…",
-                isComplete = false,
             ),
             onFixAction = { _, _ -> },
         )

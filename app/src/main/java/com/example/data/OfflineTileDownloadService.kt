@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
@@ -45,10 +46,10 @@ class OfflineTileDownloadService : Service() {
                 val minZoom = intent.getDoubleExtra(EXTRA_MIN_ZOOM, 10.0)
                 val maxZoom = intent.getDoubleExtra(EXTRA_MAX_ZOOM, 15.0)
                 if (!lat.isNaN() && !lon.isNaN()) {
-                    startForeground(
-                        NOTIFICATION_ID,
-                        buildNotification("Pre-caching $name", "Preparing tile pyramid…", 0, ongoing = true),
-                    )
+                    if (!startForegroundSafe(buildNotification("Pre-caching $name", "Preparing tile pyramid…", 0, ongoing = true))) {
+                        stopSelf()
+                        return START_NOT_STICKY
+                    }
                     observeDownloadProgress(manager)
                     scope.launch(Dispatchers.IO) {
                         runCatching {
@@ -83,10 +84,10 @@ class OfflineTileDownloadService : Service() {
             ACTION_RESUME -> {
                 val regionId = intent.getLongExtra(EXTRA_REGION_ID, -1L)
                 if (regionId >= 0L) {
-                    startForeground(
-                        NOTIFICATION_ID,
-                        buildNotification("Resuming offline tiles", "Downloading map region…", 0, ongoing = true),
-                    )
+                    if (!startForegroundSafe(buildNotification("Resuming offline tiles", "Downloading map region…", 0, ongoing = true))) {
+                        stopSelf()
+                        return START_NOT_STICKY
+                    }
                     observeDownloadProgress(manager)
                     manager.resumeRegion(regionId)
                 }
@@ -140,6 +141,17 @@ class OfflineTileDownloadService : Service() {
                 }
             }
         }
+    }
+
+    private fun startForegroundSafe(notification: Notification): Boolean {
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            true
+        }.getOrDefault(false)
     }
 
     private fun buildNotification(

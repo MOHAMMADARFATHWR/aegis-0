@@ -32,13 +32,22 @@ class VaultIndexForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForegroundCompat(buildNotification("Indexing offline survival manuals…"))
+        val startedFg = runCatching {
+            startForegroundCompat(buildNotification("Indexing offline survival manuals…"))
+            true
+        }.getOrDefault(false)
+        if (!startedFg) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (indexJob?.isActive != true) {
             indexJob = scope.launch {
-                val provRepo = ProvisioningRepository(applicationContext)
-                val vault = ManualVaultRepository.getOrCreate(applicationContext, provRepo)
-                vault.indexAllManuals()
-                stopForeground(STOP_FOREGROUND_REMOVE)
+                runCatching {
+                    val provRepo = ProvisioningRepository(applicationContext)
+                    val vault = ManualVaultRepository.getOrCreate(applicationContext, provRepo)
+                    vault.indexAllManuals()
+                }
+                runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
                 stopSelf()
             }
         }

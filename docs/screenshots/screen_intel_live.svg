@@ -1,0 +1,120 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 650" width="320" height="650" role="img" aria-label="AEGIS-0 Intel Vault and Field Tools Live Preview">
+  <defs>
+    <linearGradient id="intelBg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#07090C"/>
+      <stop offset="100%" stop-color="#0C1018"/>
+    </linearGradient>
+    <linearGradient id="amberPill" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#D97706" stop-opacity="0.12"/>
+    </linearGradient>
+    <style>
+      .sans { font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', ui-monospace, monospace; }
+      @keyframes sosFlash {
+        0%, 6% { opacity: 1; } 9%, 13% { opacity: 0.15; }
+        16%, 22% { opacity: 1; } 25%, 29% { opacity: 0.15; }
+        32%, 38% { opacity: 1; } 41%, 48% { opacity: 0.15; }
+        51%, 66% { opacity: 1; } 69%, 74% { opacity: 0.15; }
+        77%, 92% { opacity: 1; } 95%, 100% { opacity: 0.15; }
+      }
+      @keyframes barWave { 0%, 100% { transform: scaleY(0.55); } 50% { transform: scaleY(1); } }
+      .morse-lamp { animation: sosFlash 3.6s linear infinite; }
+      .rf-b1 { transform-origin: 0 38px; animation: barWave 1.6s ease-in-out infinite; }
+      .rf-b2 { transform-origin: 0 38px; animation: barWave 1.9s ease-in-out infinite 0.3s; }
+      .rf-b3 { transform-origin: 0 38px; animation: barWave 1.4s ease-in-out infinite 0.6s; }
+    </style>
+  </defs>
+
+  <rect x="1" y="1" width="318" height="648" rx="30" fill="url(#intelBg)" stroke="#1E293B" stroke-width="2"/>
+  <text x="22" y="24" class="mono" font-size="10" fill="#94A3B8">09:57</text>
+  <text x="242" y="24" class="mono" font-size="10" fill="#34D399">86% ▮▮▮</text>
+
+  <!-- Global Status Strip -->
+  <g transform="translate(12, 34)" class="mono" font-size="8.5" font-weight="700">
+    <rect x="0" y="0" width="66" height="26" rx="13" fill="#0B221B" stroke="#10B981" stroke-opacity="0.65"/>
+    <text x="13" y="16" fill="#34D399">GNSS 14</text>
+    <rect x="72" y="0" width="68" height="26" rx="13" fill="#0B221B" stroke="#10B981" stroke-opacity="0.65"/>
+    <text x="82" y="16" fill="#34D399">AI READY</text>
+    <rect x="146" y="0" width="68" height="26" rx="13" fill="#0B1D2C" stroke="#38BDF8" stroke-opacity="0.65"/>
+    <text x="156" y="16" fill="#38BDF8">PEERS 3</text>
+    <rect x="220" y="0" width="76" height="26" rx="13" fill="#2A0F12" stroke="#EF4444" stroke-opacity="0.7"/>
+    <text x="229" y="16" fill="#FCA5A5">RF-SILENT</text>
+  </g>
+
+  <!-- Intel Sub-Tabs -->
+  <g transform="translate(12, 72)" class="mono" font-size="9" font-weight="700">
+    <rect x="0" y="0" width="94" height="30" rx="15" fill="#111824" stroke="#283548"/>
+    <text x="47" y="19" text-anchor="middle" fill="#94A3B8">VAULT FTS5</text>
+    <rect x="101" y="0" width="94" height="30" rx="15" fill="#111824" stroke="#283548"/>
+    <text x="148" y="19" text-anchor="middle" fill="#94A3B8">RF OSINT</text>
+    <rect x="202" y="0" width="94" height="30" rx="15" fill="#F59E0B"/>
+    <text x="249" y="19" text-anchor="middle" fill="#07090C">FIELD TOOLS</text>
+  </g>
+
+  <!-- Optical ITU Morse Flasher Card -->
+  <g transform="translate(12, 114)">
+    <rect x="0" y="0" width="296" height="106" rx="18" fill="#101620" stroke="#F59E0B" stroke-opacity="0.55"/>
+    <text x="14" y="22" class="mono" font-size="9.5" font-weight="700" fill="#FBBF24">☀ OPTICAL ITU 1:3:7 MORSE SENDER</text>
+    <circle class="morse-lamp" cx="272" cy="20" r="8" fill="#FBBF24"/>
+    <rect x="14" y="34" width="268" height="32" rx="10" fill="#070A0F" stroke="#1E293B"/>
+    <text x="24" y="54" class="mono" font-size="13" font-weight="700" fill="#F8FAFC">• • •   — — —   • • •  (SOS)</text>
+    <text x="14" y="88" class="mono" font-size="9" fill="#94A3B8">TORCH + FULL-SCREEN OLED PULSE  •  12 WPM</text>
+  </g>
+
+  <!-- Passive RF Spectrum & Dead Reckoning Bento -->
+  <g transform="translate(12, 232)">
+    <rect x="0" y="0" width="144" height="104" rx="16" fill="#0F1620" stroke="#1E293B"/>
+    <text x="12" y="20" class="mono" font-size="8.5" font-weight="700" fill="#38BDF8">PASSIVE RF OSINT</text>
+    <g transform="translate(18, 34)">
+      <rect class="rf-b1" x="0" y="10" width="14" height="28" rx="4" fill="#10B981"/>
+      <rect class="rf-b2" x="22" y="4" width="14" height="34" rx="4" fill="#38BDF8"/>
+      <rect class="rf-b3" x="44" y="14" width="14" height="24" rx="4" fill="#F59E0B"/>
+      <rect class="rf-b1" x="66" y="8" width="14" height="30" rx="4" fill="#38BDF8"/>
+      <rect class="rf-b2" x="88" y="16" width="14" height="22" rx="4" fill="#A78BFA"/>
+    </g>
+    <text x="12" y="92" class="mono" font-size="8.5" fill="#94A3B8">IEEE OUI • CelliD</text>
+
+    <rect x="152" y="0" width="144" height="104" rx="16" fill="#0F1620" stroke="#1E293B"/>
+    <text x="164" y="20" class="mono" font-size="8.5" font-weight="700" fill="#34D399">SOLAR EPHEMERIS</text>
+    <path d="M 168 68 A 56 44 0 0 1 280 68" fill="none" stroke="#F59E0B" stroke-width="2" stroke-dasharray="4 3"/>
+    <circle cx="224" cy="36" r="6" fill="#FBBF24"/>
+    <text x="164" y="88" class="mono" font-size="8.5" fill="#CBD5E1">↑06:42  ↓19:18</text>
+  </g>
+
+  <!-- Triage + Security Hardening Card -->
+  <g transform="translate(12, 348)">
+    <rect x="0" y="0" width="296" height="100" rx="18" fill="#0F151F" stroke="#1E293B"/>
+    <text x="14" y="22" class="mono" font-size="9.5" font-weight="700" fill="#C4B5FD">✚ STATIC FIRST-AID PROTOCOLS (OFFLINE)</text>
+    <text x="14" y="44" class="sans" font-size="10" fill="#E2E8F0">• Severe Bleeding Control  •  Hypothermia</text>
+    <text x="14" y="62" class="sans" font-size="10" fill="#E2E8F0">• Thermal Burns  •  Fracture Splinting</text>
+    <text x="14" y="84" class="mono" font-size="8.5" fill="#64748B">Zero-AI fallback • Always available in Tier C</text>
+  </g>
+
+  <!-- Security Hardening Strip -->
+  <g transform="translate(12, 460)">
+    <rect x="0" y="0" width="296" height="98" rx="18" fill="#180D11" stroke="#EF4444" stroke-opacity="0.55"/>
+    <text x="14" y="22" class="mono" font-size="9.5" font-weight="700" fill="#FCA5A5">🛡 SECURITY &amp; HARDENING</text>
+    <text x="14" y="42" class="mono" font-size="9" fill="#34D399">✓ SQLCipher AES-256   ✓ FLAG_SECURE ON</text>
+    <text x="14" y="59" class="mono" font-size="9" fill="#FBBF24">✓ Duress Decoy PIN    ✓ Check-In Timer</text>
+    <rect x="14" y="69" width="268" height="20" rx="10" fill="#3B0D14" stroke="#EF4444" stroke-opacity="0.7"/>
+    <text x="148" y="82" text-anchor="middle" class="mono" font-size="8.5" font-weight="700" fill="#FCA5A5">HOLD 3.0s • PANIC WIPE VAULT &amp; KEYS</text>
+  </g>
+
+  <!-- Floating Material 3 Nav Dock -->
+  <g transform="translate(16, 578)">
+    <rect x="0" y="0" width="288" height="52" rx="26" fill="#111824" fill-opacity="0.96" stroke="#283548"/>
+    <text x="41" y="24" text-anchor="middle" class="mono" font-size="12" fill="#64748B">&gt;_</text>
+    <text x="41" y="38" text-anchor="middle" class="sans" font-size="9" fill="#94A3B8">Command</text>
+
+    <text x="112" y="24" text-anchor="middle" class="mono" font-size="12" fill="#64748B">◎</text>
+    <text x="112" y="38" text-anchor="middle" class="sans" font-size="9" fill="#94A3B8">Nav</text>
+
+    <text x="180" y="24" text-anchor="middle" class="mono" font-size="12" fill="#64748B">❖</text>
+    <text x="180" y="38" text-anchor="middle" class="sans" font-size="9" fill="#94A3B8">Mesh</text>
+
+    <rect x="214" y="6" width="68" height="40" rx="20" fill="url(#amberPill)" stroke="#F59E0B" stroke-width="1.2"/>
+    <text x="248" y="24" text-anchor="middle" class="mono" font-size="12" fill="#FBBF24">◈</text>
+    <text x="248" y="38" text-anchor="middle" class="sans" font-size="9" font-weight="700" fill="#FBBF24">Intel</text>
+  </g>
+</svg>

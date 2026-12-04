@@ -263,50 +263,54 @@ class OfflineTileManager private constructor(context: Context) {
     fun refreshRegions(onComplete: (() -> Unit)? = null) {
         _isOnlineFlow.value = isNetworkConnected()
         runOnMain {
-            val offlineManager = getOfflineManagerOrNull() ?: run {
-                onComplete?.invoke()
-                return@runOnMain
-            }
-            offlineManager.listOfflineRegions(
-                object : OfflineManager.ListOfflineRegionsCallback {
-                    override fun onList(offlineRegions: Array<OfflineRegion>?) {
-                        val list = offlineRegions?.toList().orEmpty()
-                        if (list.isEmpty()) {
-                            activeRegions.clear()
-                            _regionsFlow.value = emptyList()
-                            onComplete?.invoke()
-                            return
-                        }
-                        var pending = list.size
-                        list.forEach { region ->
-                            activeRegions[region.id] = region
-                            attachObserver(region)
-                            region.getStatus(
-                                object : OfflineRegion.OfflineRegionStatusCallback {
-                                    override fun onStatus(status: OfflineRegionStatus?) {
-                                        if (status != null) {
-                                            upsertSummary(region, status, null)
+            runCatching {
+                val offlineManager = getOfflineManagerOrNull() ?: run {
+                    onComplete?.invoke()
+                    return@runOnMain
+                }
+                offlineManager.listOfflineRegions(
+                    object : OfflineManager.ListOfflineRegionsCallback {
+                        override fun onList(offlineRegions: Array<OfflineRegion>?) {
+                            val list = offlineRegions?.toList().orEmpty()
+                            if (list.isEmpty()) {
+                                activeRegions.clear()
+                                _regionsFlow.value = emptyList()
+                                onComplete?.invoke()
+                                return
+                            }
+                            var pending = list.size
+                            list.forEach { region ->
+                                activeRegions[region.id] = region
+                                attachObserver(region)
+                                region.getStatus(
+                                    object : OfflineRegion.OfflineRegionStatusCallback {
+                                        override fun onStatus(status: OfflineRegionStatus?) {
+                                            if (status != null) {
+                                                upsertSummary(region, status, null)
+                                            }
+                                            pending--
+                                            if (pending <= 0) onComplete?.invoke()
                                         }
-                                        pending--
-                                        if (pending <= 0) onComplete?.invoke()
-                                    }
 
-                                    override fun onError(error: String?) {
-                                        upsertSummary(region, null, error)
-                                        pending--
-                                        if (pending <= 0) onComplete?.invoke()
-                                    }
-                                },
-                            )
+                                        override fun onError(error: String?) {
+                                            upsertSummary(region, null, error)
+                                            pending--
+                                            if (pending <= 0) onComplete?.invoke()
+                                        }
+                                    },
+                                )
+                            }
                         }
-                    }
 
-                    override fun onError(error: String) {
-                        _lastNoticeFlow.value = "Failed to list offline regions: $error"
-                        onComplete?.invoke()
-                    }
-                },
-            )
+                        override fun onError(error: String) {
+                            _lastNoticeFlow.value = "Failed to list offline regions: $error"
+                            onComplete?.invoke()
+                        }
+                    },
+                )
+            }.onFailure {
+                onComplete?.invoke()
+            }
         }
     }
 

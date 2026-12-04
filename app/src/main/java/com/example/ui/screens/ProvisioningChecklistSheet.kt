@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
@@ -32,11 +33,11 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.VerifiedUser
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -51,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -59,11 +61,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.ui.state.AssetCheckStatus
-import com.example.ui.state.ProvisioningAssetItem
 import com.example.data.GemmaModelCatalog
 import com.example.data.GemmaModelSpec
 import com.example.data.ModelDownloadStatus
+import com.example.ui.state.AssetCheckStatus
+import com.example.ui.state.ProvisioningAssetItem
 import com.example.ui.theme.AegisShapes
 import com.example.ui.theme.AegisTheme
 import java.util.Locale
@@ -170,12 +172,15 @@ fun ProvisioningChecklistSheet(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             IconButton(
                 onClick = onBack,
                 modifier = Modifier
-                    .defaultMinSize(minWidth = 56.dp, minHeight = 56.dp)
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(colors.surfaceContainerHigh)
+                    .border(AegisShapes.BorderWidth, colors.outlineSubtle, CircleShape)
                     .testTag("provisioning_back_button"),
             ) {
                 Icon(
@@ -199,7 +204,10 @@ fun ProvisioningChecklistSheet(
             IconButton(
                 onClick = onRefresh,
                 modifier = Modifier
-                    .defaultMinSize(minWidth = 56.dp, minHeight = 56.dp)
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(colors.surfaceContainerHigh)
+                    .border(AegisShapes.BorderWidth, colors.outlineSubtle, CircleShape)
                     .testTag("provisioning_refresh_button"),
             ) {
                 Icon(
@@ -214,7 +222,8 @@ fun ProvisioningChecklistSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(colors.surfaceContainerLow, AegisShapes.BentoTile)
+                    .clip(AegisShapes.BentoTile)
+                    .background(colors.surfaceContainerLow)
                     .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.BentoTile)
                     .padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -241,21 +250,21 @@ fun ProvisioningChecklistSheet(
             items(assets, key = { it.id }) { item ->
                 val (statusLabel, statusTint, statusBg) = when (item.status) {
                     AssetCheckStatus.PRESENT_VERIFIED ->
-                        Triple("✔ Verified", colors.secondary, colors.secondaryTint)
+                        Triple("Verified", colors.secondary, colors.secondaryTint)
                     AssetCheckStatus.PRESENT_UNVERIFIED ->
-                        Triple("● Present (unverified)", colors.primary, colors.primaryTint)
+                        Triple("Unverified", colors.primary, colors.primaryTint)
                     AssetCheckStatus.SIZE_INVALID ->
-                        Triple("⚠ Invalid Size", colors.warning, colors.warningTint)
+                        Triple("Invalid Size", colors.warning, colors.warningTint)
                     AssetCheckStatus.MISSING ->
-                        Triple("✖ Missing", colors.error, colors.errorTint)
+                        Triple("Missing", colors.error, colors.errorTint)
                 }
 
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(AegisShapes.BentoTile)
+                        .clip(AegisShapes.CardHero)
                         .background(colors.surfaceContainerLow)
-                        .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.BentoTile)
+                        .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.CardHero)
                         .padding(14.dp)
                         .testTag("provisioning_item_${item.id}"),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -267,15 +276,16 @@ fun ProvisioningChecklistSheet(
                     ) {
                         Text(
                             text = item.title,
-                            style = type.body.copy(fontWeight = FontWeight.Bold),
+                            style = type.title,
                             color = colors.textPrimary,
                             modifier = Modifier.weight(1f),
                         )
                         Row(
                             modifier = Modifier
-                                .clip(AegisShapes.Pill)
+                                .clip(AegisShapes.Capsule)
                                 .background(statusBg)
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                                .border(AegisShapes.BorderWidth, statusTint.copy(alpha = 0.45f), AegisShapes.Capsule)
+                                .padding(horizontal = 9.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
@@ -289,7 +299,7 @@ fun ProvisioningChecklistSheet(
                                 tint = statusTint,
                                 modifier = Modifier.size(14.dp),
                             )
-                            Text(statusLabel, style = type.log, color = statusTint)
+                            Text(statusLabel, style = type.log.copy(fontWeight = FontWeight.Bold), color = statusTint)
                         }
                     }
 
@@ -339,19 +349,19 @@ fun ProvisioningChecklistSheet(
                     }
 
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Row(
                             modifier = Modifier
-                                .defaultMinSize(minHeight = 56.dp)
-                                .clip(AegisShapes.Pill)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .clip(AegisShapes.Capsule)
                                 .background(colors.primary)
                                 .clickable {
                                     pendingPickAssetId = item.id
                                     documentPicker.launch(arrayOf("*/*"))
                                 }
-                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                                .padding(horizontal = 16.dp, vertical = 10.dp)
                                 .testTag("pick_file_${item.id}"),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -372,12 +382,12 @@ fun ProvisioningChecklistSheet(
                         if (item.status != AssetCheckStatus.MISSING) {
                             Row(
                                 modifier = Modifier
-                                    .defaultMinSize(minHeight = 56.dp)
-                                    .clip(AegisShapes.Pill)
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .clip(AegisShapes.Capsule)
                                     .background(colors.surfaceContainerHigh)
-                                    .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.Pill)
+                                    .border(AegisShapes.BorderWidth, colors.outlineHighlight, AegisShapes.Capsule)
                                     .clickable(enabled = !item.isHashing) { onVerifySha256(item.id) }
-                                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                                    .padding(horizontal = 16.dp, vertical = 10.dp)
                                     .testTag("verify_sha_${item.id}"),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -420,16 +430,38 @@ private fun ModelDownloadCard(
     val downloading = status.state == ModelDownloadStatus.DOWNLOADING || status.state == ModelDownloadStatus.VERIFYING
     val model = GemmaModelCatalog.byId(status.modelId.orEmpty()) ?: recommendedModel
     Column(
-        modifier = Modifier.fillMaxWidth().clip(AegisShapes.BentoTile)
-            .background(colors.surfaceContainerLow)
-            .border(AegisShapes.BorderWidth, if (downloading) colors.primary.copy(alpha = 0.55f) else colors.outlineSubtle, AegisShapes.BentoTile)
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(AegisShapes.CardHero)
+            .background(
+                Brush.verticalGradient(
+                    listOf(colors.surfaceElevated, colors.surfaceContainerLow),
+                ),
+            )
+            .border(
+                AegisShapes.BorderWidth,
+                if (downloading) colors.primary.copy(alpha = 0.65f) else colors.outlineHighlight,
+                AegisShapes.CardHero,
+            )
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(9.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = if (status.state == ModelDownloadStatus.COMPLETE) colors.secondary else colors.primary)
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(if (status.state == ModelDownloadStatus.COMPLETE) colors.secondaryTint else colors.primaryTint),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Filled.VerifiedUser,
+                    contentDescription = null,
+                    tint = if (status.state == ModelDownloadStatus.COMPLETE) colors.secondary else colors.primary,
+                )
+            }
             Column(Modifier.weight(1f)) {
-                Text("ON-DEVICE GEMMA", style = type.label.copy(fontWeight = FontWeight.Bold), color = colors.primary)
+                Text("ON-DEVICE GEMMA", style = type.log.copy(fontWeight = FontWeight.Bold), color = colors.primary)
                 Text(
                     when {
                         !aiAvailable -> "Optional AI unavailable on this memory tier; survival tools remain available."
@@ -439,12 +471,18 @@ private fun ModelDownloadCard(
                         status.state == ModelDownloadStatus.FAILED -> status.message ?: "Download could not start."
                         else -> "${recommendedModel?.displayName ?: "Gemma 4 E2B"} • ${recommendedModel?.sizeLabel ?: "2.41 GB"} • ${formatBytes(availableStorageBytes)} free"
                     },
-                    style = type.body, color = colors.textPrimary,
+                    style = type.body,
+                    color = colors.textPrimary,
                 )
             }
         }
         if (downloading || status.state == ModelDownloadStatus.PAUSED) {
-            LinearProgressIndicator(progress = status.progress, modifier = Modifier.fillMaxWidth(), color = colors.primary)
+            LinearProgressIndicator(
+                progress = { status.progress },
+                modifier = Modifier.fillMaxWidth().clip(AegisShapes.Capsule),
+                color = colors.primary,
+                trackColor = colors.surfaceContainerHigh,
+            )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("${(status.progress * 100).toInt()}% • ${formatBytes(status.downloadedBytes)} / ${formatBytes(status.totalBytes)}", style = type.log, color = colors.textSecondary)
                 Text(if (status.bytesPerSecond > 0) "${formatBytes(status.bytesPerSecond)}/s" else "Resuming…", style = type.log, color = colors.primary)
@@ -458,8 +496,13 @@ private fun ModelDownloadCard(
             if (downloading) {
                 TextButton(onClick = onPause) { Text("Pause download") }
             } else if (status.state != ModelDownloadStatus.COMPLETE || model == null) {
-                Button(onClick = onDownload, colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = colors.onPrimary)) {
-                    Text(if (status.state == ModelDownloadStatus.PAUSED) "Resume download" else "Choose model & download")
+                Button(
+                    onClick = onDownload,
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = colors.onPrimary),
+                    shape = AegisShapes.Capsule,
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Text(if (status.state == ModelDownloadStatus.PAUSED) "Resume download" else "Choose model & download", fontWeight = FontWeight.Bold)
                 }
             }
         }

@@ -4,13 +4,16 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
@@ -27,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -34,6 +38,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.agent.InferenceBackend
 import com.example.agent.LlmEngineState
@@ -42,12 +47,14 @@ import com.example.data.OfflineAreaRequest
 import com.example.data.OfflineRegionSummary
 import com.example.mesh.MeshChannel
 import com.example.mesh.SosEmergencyType
-import com.example.ui.components.FloatingNavDock
 import com.example.ui.components.AegisBackdrop
+import com.example.ui.components.FloatingNavDock
 import com.example.ui.components.GlobalStatusStrip
 import com.example.ui.components.StatusDetailBottomSheet
+import com.example.ui.components.TacticalNavRail
 import com.example.ui.screens.ActiveNavigationTarget
 import com.example.ui.screens.CommandScreen
+import com.example.ui.screens.FieldSettingsSheet
 import com.example.ui.screens.IntelScreen
 import com.example.ui.screens.IntelSubTab
 import com.example.ui.screens.IntelUiState
@@ -93,6 +100,9 @@ fun AegisApp(
         onPickAssetUri = viewModel::importAssetFromUri,
         onStartModelDownload = viewModel::startModelDownload,
         onPauseModelDownload = viewModel::pauseModelDownload,
+        onOpenSettings = { viewModel.setShowSettingsSheet(true) },
+        onCloseSettings = { viewModel.setShowSettingsSheet(false) },
+        onToggleImperialUnits = viewModel::toggleImperialUnits,
         onComposerChanged = viewModel::updateComposerText,
         onSubmitMessage = viewModel::submitCurrentComposer,
         onQuickChipClick = viewModel::sendQuickPrompt,
@@ -190,6 +200,9 @@ fun AegisShellContent(
     onPickAssetUri: (String, android.net.Uri) -> Unit,
     onStartModelDownload: (String, Boolean) -> Unit = { _, _ -> },
     onPauseModelDownload: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
+    onCloseSettings: () -> Unit = {},
+    onToggleImperialUnits: () -> Unit = {},
     onComposerChanged: (String) -> Unit,
     onSubmitMessage: () -> Unit,
     onQuickChipClick: (String) -> Unit,
@@ -265,137 +278,177 @@ fun AegisShellContent(
 ) {
     val colors = AegisTheme.colors
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(colors.surfaceBase),
     ) {
+        val useSideRail = maxWidth >= 680.dp
+        val bottomDockVisible = !useSideRail && state.dockVisible
+
         AegisBackdrop()
+
         Column(modifier = Modifier.fillMaxSize()) {
             GlobalStatusStrip(
                 state = state,
                 onOpenSheet = { onOpenStatusSheet(it) },
                 onToggleRfSilent = onToggleRfSilent,
+                onOpenSettings = onOpenSettings,
             )
 
-            Box(modifier = Modifier.weight(1f)) {
-                when (state.currentDestination) {
-                    AegisDestination.COMMAND -> CommandScreen(
-                        state = state,
-                        onOpenStatusSheet = { onOpenStatusSheet(it) },
-                        onOpenProvisioning = onOpenProvisioning,
-                        onEnableNightRed = onToggleNightRed,
-                        onDismissNightRedSuggestion = onDismissNightRedSuggestion,
-                        onDismissSafetyBanner = onDismissSafetyBanner,
-                        onComposerChanged = onComposerChanged,
-                        onSubmitMessage = onSubmitMessage,
-                        onQuickChipClick = onQuickChipClick,
-                        onStopGeneration = onStopGeneration,
-                        onAttachImage = onAttachImage,
-                        onVoiceTranscript = onVoiceTranscript,
-                        onVoiceListeningChanged = onVoiceListeningChanged,
-                        onDockVisibilityChange = onDockVisibilityChange,
+            Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                if (useSideRail) {
+                    TacticalNavRail(
+                        currentDestination = state.currentDestination,
+                        isSosArmed = state.isSosArmed,
+                        onNavigate = onNavigate,
                     )
+                }
 
-                    AegisDestination.NAV -> NavScreen(
-                        navState = navState,
-                        nightRedMode = state.nightRedMode,
-                        dockVisible = state.dockVisible,
-                        onBackToCommand = { onNavigate(AegisDestination.COMMAND) },
-                        onToggleTrueMagnetic = onToggleTrueMagnetic,
-                        onCycleCoordinateFormat = onCycleCoordinateFormat,
-                        onToggleTrackRecording = onToggleTrackRecording,
-                        onStartBacktrack = onStartBacktrack,
-                        onStopNavigation = onStopNavigation,
-                        onSelectCategory = onSelectNavCategory,
-                        onSearchQueryChanged = onSearchNavQueryChanged,
-                        onNavigateToTarget = onNavigateToTarget,
-                        onDropWaypoint = onDropWaypoint,
-                        onOpenProvisioning = onOpenProvisioning,
-                        onAddCustomPoi = onAddCustomPoi,
-                        onSetFollowUserLocation = onSetFollowUserLocation,
-                        onToggleMapHeadingUp = onToggleMapHeadingUp,
-                        onOpenOfflineTiles = onOpenOfflineTiles,
-                        onMapCameraCenterChanged = onMapCameraCenterChanged,
-                        onLocationPermissionGranted = onLocationPermissionGranted,
-                        onToggleRoutePickMode = onToggleRoutePickMode,
-                        onPickRoutePoint = onPickRoutePoint,
-                        onSetRouteStart = onSetRouteStart,
-                        onSetRouteEnd = onSetRouteEnd,
-                        onClearWalkingRoute = onClearWalkingRoute,
-                        onExportGpx = onExportGpx,
-                        onImportGpx = onImportGpx,
-                    )
+                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                    when (state.currentDestination) {
+                        AegisDestination.COMMAND -> CommandScreen(
+                            state = state,
+                            onOpenStatusSheet = { onOpenStatusSheet(it) },
+                            onOpenProvisioning = onOpenProvisioning,
+                            onEnableNightRed = onToggleNightRed,
+                            onDismissNightRedSuggestion = onDismissNightRedSuggestion,
+                            onDismissSafetyBanner = onDismissSafetyBanner,
+                            onComposerChanged = onComposerChanged,
+                            onSubmitMessage = onSubmitMessage,
+                            onQuickChipClick = onQuickChipClick,
+                            onStopGeneration = onStopGeneration,
+                            onAttachImage = onAttachImage,
+                            onVoiceTranscript = onVoiceTranscript,
+                            onVoiceListeningChanged = onVoiceListeningChanged,
+                            onDockVisibilityChange = onDockVisibilityChange,
+                            dockVisible = bottomDockVisible,
+                        )
 
-                    AegisDestination.MESH -> MeshScreen(
-                        meshState = meshState,
-                        isRfSilent = state.isRfSilent,
-                        dockVisible = state.dockVisible,
-                        emergencyDialAvailable = state.emergencyDialAvailable,
-                        onBackToCommand = { onNavigate(AegisDestination.COMMAND) },
-                        onSelectChannel = onSelectMeshChannel,
-                        onUpdateGroupPassphrase = onUpdateGroupPassphrase,
-                        onSelectDirectPeer = onSelectDirectPeer,
-                        onToggleIncludeLocation = onToggleMeshIncludeLocation,
-                        onComposerChanged = onMeshComposerChanged,
-                        onSendMessage = onSendMeshMessage,
-                        onVerifyPeer = onVerifyMeshPeer,
-                        onRangeTestPeer = onRangeTestPeer,
-                        onArmSos = onArmSos,
-                        onCancelSos = onCancelSos,
-                        onSelectSosEmergencyType = onSelectSosEmergencyType,
-                        onUpdateSosNote = onUpdateSosNote,
-                        onDismissSosAlert = onDismissSosAlert,
-                        onPermissionsUpdated = onRefreshMeshPermissions,
-                        computeSasForPeer = computeSasForPeer,
-                    )
+                        AegisDestination.NAV -> NavScreen(
+                            navState = navState,
+                            nightRedMode = state.nightRedMode,
+                            useImperialUnits = state.useImperialUnits,
+                            dockVisible = bottomDockVisible,
+                            onBackToCommand = { onNavigate(AegisDestination.COMMAND) },
+                            onToggleTrueMagnetic = onToggleTrueMagnetic,
+                            onCycleCoordinateFormat = onCycleCoordinateFormat,
+                            onToggleTrackRecording = onToggleTrackRecording,
+                            onStartBacktrack = onStartBacktrack,
+                            onStopNavigation = onStopNavigation,
+                            onSelectCategory = onSelectNavCategory,
+                            onSearchQueryChanged = onSearchNavQueryChanged,
+                            onNavigateToTarget = onNavigateToTarget,
+                            onDropWaypoint = onDropWaypoint,
+                            onOpenProvisioning = onOpenProvisioning,
+                            onAddCustomPoi = onAddCustomPoi,
+                            onSetFollowUserLocation = onSetFollowUserLocation,
+                            onToggleMapHeadingUp = onToggleMapHeadingUp,
+                            onOpenOfflineTiles = onOpenOfflineTiles,
+                            onMapCameraCenterChanged = onMapCameraCenterChanged,
+                            onLocationPermissionGranted = onLocationPermissionGranted,
+                            onToggleRoutePickMode = onToggleRoutePickMode,
+                            onPickRoutePoint = onPickRoutePoint,
+                            onSetRouteStart = onSetRouteStart,
+                            onSetRouteEnd = onSetRouteEnd,
+                            onClearWalkingRoute = onClearWalkingRoute,
+                            onExportGpx = onExportGpx,
+                            onImportGpx = onImportGpx,
+                        )
 
-                    AegisDestination.INTEL -> IntelScreen(
-                        intelState = intelState,
-                        isRfSilent = state.isRfSilent,
-                        dockVisible = state.dockVisible,
-                        onBackToCommand = { onNavigate(AegisDestination.COMMAND) },
-                        onSelectTab = onSelectIntelTab,
-                        onTriggerRfScan = onTriggerRfScan,
-                        onSetRfRetentionHours = onSetRfRetentionHours,
-                        onClearRfHistory = onClearRfHistory,
-                        onReindexVault = onReindexVault,
-                        onVaultQueryChanged = onVaultQueryChanged,
-                        onDeleteManual = onDeleteManual,
-                        onOpenProvisioning = onOpenProvisioning,
-                        onStartCheckIn = onStartCheckIn,
-                        onConfirmCheckInOk = onConfirmCheckInOk,
-                        onStrideChanged = onStrideChanged,
-                        flagSecureEnabled = state.flagSecureEnabled,
-                        hasLockPinConfigured = state.hasLockPinConfigured,
-                        isDuressMode = state.isDuressMode,
-                        onStartMorse = onStartMorse,
-                        onStopMorse = onStopMorse,
-                        onToggleFlagSecure = onToggleFlagSecure,
-                        onConfigurePins = onConfigurePins,
-                        onClearPins = onClearPins,
-                        onExecutePanicWipe = onExecutePanicWipe,
-                    )
+                        AegisDestination.MESH -> MeshScreen(
+                            meshState = meshState,
+                            isRfSilent = state.isRfSilent,
+                            dockVisible = bottomDockVisible,
+                            emergencyDialAvailable = state.emergencyDialAvailable,
+                            onBackToCommand = { onNavigate(AegisDestination.COMMAND) },
+                            onSelectChannel = onSelectMeshChannel,
+                            onUpdateGroupPassphrase = onUpdateGroupPassphrase,
+                            onSelectDirectPeer = onSelectDirectPeer,
+                            onToggleIncludeLocation = onToggleMeshIncludeLocation,
+                            onComposerChanged = onMeshComposerChanged,
+                            onSendMessage = onSendMeshMessage,
+                            onVerifyPeer = onVerifyMeshPeer,
+                            onRangeTestPeer = onRangeTestPeer,
+                            onArmSos = onArmSos,
+                            onCancelSos = onCancelSos,
+                            onSelectSosEmergencyType = onSelectSosEmergencyType,
+                            onUpdateSosNote = onUpdateSosNote,
+                            onDismissSosAlert = onDismissSosAlert,
+                            onPermissionsUpdated = onRefreshMeshPermissions,
+                            computeSasForPeer = computeSasForPeer,
+                        )
+
+                        AegisDestination.INTEL -> IntelScreen(
+                            intelState = intelState,
+                            isRfSilent = state.isRfSilent,
+                            dockVisible = bottomDockVisible,
+                            onBackToCommand = { onNavigate(AegisDestination.COMMAND) },
+                            onSelectTab = onSelectIntelTab,
+                            onTriggerRfScan = onTriggerRfScan,
+                            onSetRfRetentionHours = onSetRfRetentionHours,
+                            onClearRfHistory = onClearRfHistory,
+                            onReindexVault = onReindexVault,
+                            onVaultQueryChanged = onVaultQueryChanged,
+                            onDeleteManual = onDeleteManual,
+                            onOpenProvisioning = onOpenProvisioning,
+                            onStartCheckIn = onStartCheckIn,
+                            onConfirmCheckInOk = onConfirmCheckInOk,
+                            onStrideChanged = onStrideChanged,
+                            flagSecureEnabled = state.flagSecureEnabled,
+                            hasLockPinConfigured = state.hasLockPinConfigured,
+                            isDuressMode = state.isDuressMode,
+                            onStartMorse = onStartMorse,
+                            onStopMorse = onStopMorse,
+                            onToggleFlagSecure = onToggleFlagSecure,
+                            onConfigurePins = onConfigurePins,
+                            onClearPins = onClearPins,
+                            onExecutePanicWipe = onExecutePanicWipe,
+                        )
+                    }
                 }
             }
         }
 
-        FloatingNavDock(
-            currentDestination = state.currentDestination,
-            visible = state.dockVisible,
-            isSosArmed = state.isSosArmed,
-            onNavigate = onNavigate,
-            modifier = Modifier.align(Alignment.BottomCenter),
-        )
+        if (!useSideRail) {
+            FloatingNavDock(
+                currentDestination = state.currentDestination,
+                visible = state.dockVisible,
+                isSosArmed = state.isSosArmed,
+                onNavigate = onNavigate,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
 
         state.activeToolStatusSheet?.let { kind ->
             StatusDetailBottomSheet(
                 kind = kind,
                 state = state,
+                navState = navState,
+                meshState = meshState,
                 onDismiss = { onOpenStatusSheet(null) },
                 onSelectPowerProfile = onSelectPowerProfile,
                 onToggleNightRed = onToggleNightRed,
                 onOpenProvisioning = onOpenProvisioning,
+                onNavigateTo = onNavigate,
+                onOpenSettings = onOpenSettings,
+            )
+        }
+
+        if (state.showSettingsSheet) {
+            FieldSettingsSheet(
+                state = state,
+                coordinateFormat = navState.coordinateFormat,
+                onBack = onCloseSettings,
+                onToggleImperialUnits = onToggleImperialUnits,
+                onCycleCoordinateFormat = onCycleCoordinateFormat,
+                onToggleNightRed = onToggleNightRed,
+                onSelectPowerProfile = onSelectPowerProfile,
+                onOpenProvisioning = onOpenProvisioning,
+                onToggleFlagSecure = onToggleFlagSecure,
+                onConfigurePins = onConfigurePins,
+                onClearPins = onClearPins,
+                onExecutePanicWipe = onExecutePanicWipe,
             )
         }
 
@@ -471,31 +524,52 @@ private fun PinLockOverlay(
             .testTag("pin_lock_overlay"),
         contentAlignment = Alignment.Center,
     ) {
+        AegisBackdrop()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 420.dp)
-                .clip(AegisShapes.BentoTile)
-                .background(colors.surfaceContainerLow)
-                .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.BentoTile)
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .clip(AegisShapes.CardHero)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(colors.surfaceContainerHigh, colors.surfaceContainerLow),
+                    ),
+                )
+                .border(AegisShapes.BorderWidth, colors.outlineHighlight, AegisShapes.CardHero)
+                .padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Icon(
-                imageVector = Icons.Default.Lock,
-                contentDescription = "AEGIS-0 locked",
-                tint = colors.primary,
-                modifier = Modifier.size(32.dp),
-            )
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .background(colors.primaryTint)
+                    .border(AegisShapes.BorderWidth, colors.primary.copy(alpha = 0.5f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Lock,
+                    contentDescription = "AEGIS-0 locked",
+                    tint = colors.primary,
+                    modifier = Modifier.size(26.dp),
+                )
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "ENCRYPTED FIELD VAULT",
+                    style = type.log.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp),
+                    color = colors.primary,
+                )
+                Text(
+                    text = "AEGIS-0 Locked",
+                    style = type.heading,
+                    color = colors.textPrimary,
+                )
+            }
             Text(
-                text = "AEGIS-0 Vault Locked",
-                style = type.heading,
-                color = colors.textPrimary,
-            )
-            Text(
-                text = "Enter your tactical PIN to unlock local maps, mesh logs, and waypoints.",
-                style = type.log,
+                text = "Enter your tactical PIN to unlock local maps, mesh logs, and encrypted waypoints.",
+                style = type.label,
                 color = colors.textSecondary,
             )
             OutlinedTextField(
@@ -505,7 +579,7 @@ private fun PinLockOverlay(
                         pinInput = next
                     }
                 },
-                label = { Text("PIN") },
+                label = { Text("Tactical PIN") },
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
@@ -526,15 +600,16 @@ private fun PinLockOverlay(
                 enabled = pinInput.length >= 4,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = colors.primary,
-                    contentColor = colors.surfaceBase,
+                    contentColor = colors.onPrimary,
                 ),
+                shape = AegisShapes.Pill,
                 modifier = Modifier
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = 56.dp)
                     .testTag("pin_unlock_button"),
             ) {
                 Text(
-                    text = "Unlock",
+                    text = "Unlock Vault",
                     style = type.body.copy(fontWeight = FontWeight.Bold),
                 )
             }

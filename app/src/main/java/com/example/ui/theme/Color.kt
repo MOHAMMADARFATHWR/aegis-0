@@ -4,7 +4,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 
 /**
- * AEGIS-0 Color System
+ * AEGIS-0 Tactical Material 3 Expressive Color System (2025–2026)
  *
  * Designed for:
  * 1. True-OLED battery conservation (#050708 base turns off OLED subpixels).
@@ -13,20 +13,22 @@ import androidx.compose.ui.graphics.Color
  */
 object TacticalDarkPalette {
     val SurfaceBase = Color(0xFF050708)
-    val SurfaceContainerLow = Color(0xFF0E1316)
-    val SurfaceContainerHigh = Color(0xFF171F24)
-    val OutlineSubtle = Color(0xFF263238)
+    val SurfaceContainerLow = Color(0xFF0C1115)
+    val SurfaceContainerHigh = Color(0xFF141C22)
+    val SurfaceElevated = Color(0xFF1B262E)
+    val OutlineSubtle = Color(0xFF24313A)
+    val OutlineHighlight = Color(0xFF334552)
 
     val Primary = Color(0xFFF59E0B)
-    val PrimaryTint = Color(0x1FF59E0B)
+    val PrimaryTint = Color(0x24F59E0B)
     val OnPrimary = Color(0xFF050708)
 
     val Secondary = Color(0xFF10B981)
-    val SecondaryTint = Color(0x1F10B981)
+    val SecondaryTint = Color(0x2210B981)
     val OnSecondary = Color(0xFF050708)
 
     val Error = Color(0xFFEF4444)
-    val ErrorTint = Color(0x26EF4444)
+    val ErrorTint = Color(0x29EF4444)
     val OnError = Color(0xFF050708)
 
     val Warning = Color(0xFFF97316)
@@ -40,7 +42,9 @@ object NightRedPalette {
     val SurfaceBase = Color(0xFF050000)
     val SurfaceContainerLow = Color(0xFF0D0303)
     val SurfaceContainerHigh = Color(0xFF170606)
+    val SurfaceElevated = Color(0xFF210909)
     val OutlineSubtle = Color(0xFF4A1111)
+    val OutlineHighlight = Color(0xFF7A1E1E)
 
     // All accents collapse to deep red steps; max luminance <= #EF9A9A.
     val Primary = Color(0xFFD32F2F)
@@ -68,7 +72,9 @@ data class AegisExtendedColors(
     val surfaceBase: Color,
     val surfaceContainerLow: Color,
     val surfaceContainerHigh: Color,
+    val surfaceElevated: Color,
     val outlineSubtle: Color,
+    val outlineHighlight: Color,
     val primary: Color,
     val primaryTint: Color,
     val onPrimary: Color,
@@ -89,7 +95,9 @@ val TacticalDarkExtendedColors = AegisExtendedColors(
     surfaceBase = TacticalDarkPalette.SurfaceBase,
     surfaceContainerLow = TacticalDarkPalette.SurfaceContainerLow,
     surfaceContainerHigh = TacticalDarkPalette.SurfaceContainerHigh,
+    surfaceElevated = TacticalDarkPalette.SurfaceElevated,
     outlineSubtle = TacticalDarkPalette.OutlineSubtle,
+    outlineHighlight = TacticalDarkPalette.OutlineHighlight,
     primary = TacticalDarkPalette.Primary,
     primaryTint = TacticalDarkPalette.PrimaryTint,
     onPrimary = TacticalDarkPalette.OnPrimary,
@@ -110,7 +118,9 @@ val NightRedExtendedColors = AegisExtendedColors(
     surfaceBase = NightRedPalette.SurfaceBase,
     surfaceContainerLow = NightRedPalette.SurfaceContainerLow,
     surfaceContainerHigh = NightRedPalette.SurfaceContainerHigh,
+    surfaceElevated = NightRedPalette.SurfaceElevated,
     outlineSubtle = NightRedPalette.OutlineSubtle,
+    outlineHighlight = NightRedPalette.OutlineHighlight,
     primary = NightRedPalette.Primary,
     primaryTint = NightRedPalette.PrimaryTint,
     onPrimary = NightRedPalette.OnPrimary,

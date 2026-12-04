@@ -185,6 +185,31 @@ object DeviceCapabilityInspector {
         }
     }
 
+    fun isEmulator(): Boolean {
+        val fingerprint = Build.FINGERPRINT.orEmpty().lowercase()
+        val model = Build.MODEL.orEmpty().lowercase()
+        val manufacturer = Build.MANUFACTURER.orEmpty().lowercase()
+        val brand = Build.BRAND.orEmpty().lowercase()
+        val device = Build.DEVICE.orEmpty().lowercase()
+        val product = Build.PRODUCT.orEmpty().lowercase()
+        val hardware = Build.HARDWARE.orEmpty().lowercase()
+        return fingerprint.startsWith("generic") ||
+            fingerprint.startsWith("unknown") ||
+            fingerprint.contains("emulator") ||
+            model.contains("google_sdk") ||
+            model.contains("emulator") ||
+            model.contains("android sdk built for") ||
+            manufacturer.contains("genymotion") ||
+            (brand.startsWith("generic") && device.startsWith("generic")) ||
+            product.contains("sdk_gphone") ||
+            product.contains("emulator") ||
+            product.contains("simulator") ||
+            hardware.contains("goldfish") ||
+            hardware.contains("ranchu") ||
+            hardware.contains("cuttlefish") ||
+            hardware.contains("vsoc")
+    }
+
     /** E4B needs substantial runtime headroom beyond the model file itself. */
     fun shouldUseE4B(totalRamMb: Long, availableRamMb: Long, thermalStatus: Int): Boolean =
         totalRamMb >= 10_000L && availableRamMb >= 5_500L &&

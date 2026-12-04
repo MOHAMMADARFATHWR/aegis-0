@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,19 +25,24 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BatteryAlert
 import androidx.compose.material.icons.filled.BatteryStd
 import androidx.compose.material.icons.filled.BluetoothDisabled
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.GpsNotFixed
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.NightsStay
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -50,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -60,12 +67,18 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import com.example.agent.DeviceTier
+import androidx.compose.ui.unit.sp
 import com.example.agent.InferenceBackend
 import com.example.agent.LlmEngineState
 import com.example.agent.LlmFailureReason
+import com.example.hal.CoordinateFormat
+import com.example.hal.GeoMath
+import com.example.ui.screens.MeshUiState
+import com.example.ui.screens.NavUiState
+import com.example.ui.state.AegisDestination
 import com.example.ui.state.AegisShellState
 import com.example.ui.state.PowerProfile
 import com.example.ui.state.StatusSheetKind
@@ -74,6 +87,7 @@ import com.example.ui.state.TelemetrySnapshot
 import com.example.ui.theme.AegisMotion
 import com.example.ui.theme.AegisShapes
 import com.example.ui.theme.AegisTheme
+import com.example.ui.theme.AegisUnitFormat
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -82,6 +96,7 @@ fun GlobalStatusStrip(
     state: AegisShellState,
     onOpenSheet: (StatusSheetKind) -> Unit,
     onToggleRfSilent: () -> Unit,
+    onOpenSettings: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = AegisTheme.colors
@@ -89,8 +104,8 @@ fun GlobalStatusStrip(
     val reducedMotion = AegisTheme.reducedMotion
 
     val stripBg by animateColorAsState(
-        targetValue = if (state.isRfSilent) colors.errorTint else colors.surfaceContainerLow,
-        animationSpec = AegisMotion.expressiveSpring(reducedMotion),
+        targetValue = if (state.isRfSilent) colors.errorTint else colors.surfaceBase.copy(alpha = 0.94f),
+        animationSpec = AegisMotion.snappySpring(reducedMotion),
         label = "strip_bg",
     )
 
@@ -99,14 +114,17 @@ fun GlobalStatusStrip(
             .fillMaxWidth()
             .background(stripBg)
             .statusBarsPadding()
-            .border(AegisShapes.BorderWidth, if (state.isRfSilent) colors.error else colors.outlineSubtle)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        if (state.isRfSilent) {
+        AnimatedVisibility(visible = state.isRfSilent) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clip(AegisShapes.Capsule)
+                    .background(colors.error.copy(alpha = 0.16f))
+                    .border(AegisShapes.BorderWidth, colors.error.copy(alpha = 0.65f), AegisShapes.Capsule)
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
                     .testTag("rf_silent_banner"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -115,12 +133,14 @@ fun GlobalStatusStrip(
                     imageVector = Icons.Filled.BluetoothDisabled,
                     contentDescription = "RF Silent active",
                     tint = colors.error,
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(14.dp),
                 )
                 Text(
-                    text = "NO TRANSMIT • RF-SILENT HARDWARE GUARD ACTIVE",
-                    style = type.log.copy(fontWeight = FontWeight.Bold),
+                    text = "NO TRANSMIT • RF-SILENT GUARD ACTIVE",
+                    style = type.log.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.4.sp),
                     color = colors.error,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -128,51 +148,59 @@ fun GlobalStatusStrip(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(
                 modifier = Modifier
                     .weight(1f)
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 val gnssLocked = state.telemetry.mode == TelemetryMode.GNSS
                 StatusPill(
                     icon = if (gnssLocked) Icons.Filled.GpsFixed else Icons.Filled.GpsNotFixed,
-                    label = if (gnssLocked) "GNSS ${state.telemetry.satsUsed}" else "GNSS 0",
+                    label = if (gnssLocked) "${state.telemetry.satsUsed}" else "0",
                     tint = if (gnssLocked) colors.secondary else colors.textSecondary,
                     bg = if (gnssLocked) colors.secondaryTint else colors.surfaceContainerHigh,
+                    borderColor = if (gnssLocked) colors.secondary.copy(alpha = 0.4f) else colors.outlineSubtle,
+                    contentDesc = if (gnssLocked) "GNSS locked, ${state.telemetry.satsUsed} satellites" else "GNSS no fix",
                     testTag = "pill_gnss",
                     onClick = { onOpenSheet(StatusSheetKind.GNSS) },
                 )
 
-                val (aiLabel, aiTint, aiBg) = when (val llm = state.llmState) {
-                    is LlmEngineState.Ready -> Triple(
-                        "AI ${llm.backend.name}",
+                val (aiLabel, aiTint, aiBg, aiBorder) = when (val llm = state.llmState) {
+                    is LlmEngineState.Ready -> Quad(
+                        llm.backend.name,
                         colors.secondary,
                         colors.secondaryTint,
+                        colors.secondary.copy(alpha = 0.4f),
                     )
-                    is LlmEngineState.Loading -> Triple("AI Load", colors.primary, colors.primaryTint)
-                    is LlmEngineState.Generating -> Triple("AI Gen", colors.primary, colors.primaryTint)
-                    is LlmEngineState.Failed -> Triple("AI Off", colors.error, colors.errorTint)
+                    is LlmEngineState.Loading -> Quad("Load", colors.primary, colors.primaryTint, colors.primary.copy(alpha = 0.4f))
+                    is LlmEngineState.Generating -> Quad("Gen", colors.primary, colors.primaryTint, colors.primary.copy(alpha = 0.4f))
+                    is LlmEngineState.Failed -> Quad("Off", colors.error, colors.errorTint, colors.error.copy(alpha = 0.45f))
                     LlmEngineState.Unloaded, LlmEngineState.Closing ->
-                        Triple("AI Idle", colors.textSecondary, colors.surfaceContainerHigh)
+                        Quad("Idle", colors.textSecondary, colors.surfaceContainerHigh, colors.outlineSubtle)
                 }
                 StatusPill(
                     icon = Icons.Filled.Memory,
                     label = aiLabel,
                     tint = aiTint,
                     bg = aiBg,
+                    borderColor = aiBorder,
+                    contentDesc = "AI engine status: $aiLabel",
                     testTag = "pill_ai",
                     onClick = { onOpenSheet(StatusSheetKind.AI_ENGINE) },
                 )
 
+                val hasPeers = state.meshPeerCount > 0 && !state.isRfSilent
                 StatusPill(
                     icon = Icons.Filled.Hub,
-                    label = "Peers ${state.meshPeerCount}",
-                    tint = if (state.meshPeerCount > 0 && !state.isRfSilent) colors.secondary else colors.textSecondary,
-                    bg = colors.surfaceContainerHigh,
+                    label = "${state.meshPeerCount}",
+                    tint = if (hasPeers) colors.secondary else colors.textSecondary,
+                    bg = if (hasPeers) colors.secondaryTint else colors.surfaceContainerHigh,
+                    borderColor = if (hasPeers) colors.secondary.copy(alpha = 0.4f) else colors.outlineSubtle,
+                    contentDesc = "Mesh peers: ${state.meshPeerCount}",
                     testTag = "pill_peers",
                     onClick = { onOpenSheet(StatusSheetKind.MESH_PEERS) },
                 )
@@ -187,13 +215,39 @@ fun GlobalStatusStrip(
                     state.batteryPct < 30 -> colors.warningTint
                     else -> colors.surfaceContainerHigh
                 }
+                val batteryBorder = when {
+                    state.batteryPct < 15 -> colors.error.copy(alpha = 0.45f)
+                    state.batteryPct < 30 -> colors.warning.copy(alpha = 0.45f)
+                    else -> colors.outlineSubtle
+                }
                 StatusPill(
                     icon = if (state.batteryPct < 30) Icons.Filled.BatteryAlert else Icons.Filled.BatteryStd,
                     label = "${state.batteryPct}%",
                     tint = batteryTint,
                     bg = batteryBg,
+                    borderColor = batteryBorder,
+                    contentDesc = "Battery ${state.batteryPct} percent",
                     testTag = "pill_battery",
                     onClick = { onOpenSheet(StatusSheetKind.POWER_PROFILE) },
+                )
+            }
+
+            // Compact Settings trigger (48dp touch target)
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(AegisShapes.Pill)
+                    .background(colors.surfaceContainerHigh)
+                    .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.Pill)
+                    .clickable(onClick = onOpenSettings)
+                    .testTag("global_settings_button"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Tune,
+                    contentDescription = "Open field settings",
+                    tint = colors.textPrimary,
+                    modifier = Modifier.size(18.dp),
                 )
             }
 
@@ -202,8 +256,26 @@ fun GlobalStatusStrip(
                 onToggleConfirmed = onToggleRfSilent,
             )
         }
+
+        // Subtle luminous bottom divider
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            Color.Transparent,
+                            if (state.isRfSilent) colors.error.copy(alpha = 0.65f) else colors.outlineSubtle,
+                            Color.Transparent,
+                        ),
+                    ),
+                ),
+        )
     }
 }
+
+private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 
 @Composable
 private fun StatusPill(
@@ -211,35 +283,44 @@ private fun StatusPill(
     label: String,
     tint: Color,
     bg: Color,
+    borderColor: Color,
+    contentDesc: String,
     testTag: String,
     onClick: () -> Unit,
 ) {
-    val colors = AegisTheme.colors
     val type = AegisTheme.typography
 
-    Row(
+    Box(
         modifier = Modifier
             .defaultMinSize(minHeight = 48.dp)
-            .clip(AegisShapes.Pill)
-            .background(bg)
-            .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.Pill)
+            .semantics { contentDescription = contentDesc }
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp)
             .testTag(testTag),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = tint,
-            modifier = Modifier.size(16.dp),
-        )
-        Text(
-            text = label,
-            style = type.log.copy(fontWeight = FontWeight.Medium),
-            color = tint,
-        )
+        Row(
+            modifier = Modifier
+                .clip(AegisShapes.Capsule)
+                .background(bg)
+                .border(AegisShapes.BorderWidth, borderColor, AegisShapes.Capsule)
+                .padding(horizontal = 8.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(14.dp),
+            )
+            Text(
+                text = label,
+                style = type.log.copy(fontWeight = FontWeight.Bold),
+                color = tint,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
     }
 }
 
@@ -257,16 +338,17 @@ fun RfSilentHoldToggle(
     var holdProgress by remember { mutableFloatStateOf(0f) }
     var isHolding by remember { mutableStateOf(false) }
 
-    val borderColor = if (isRfSilent) colors.error else colors.outlineSubtle
+    val shape = if (isRfSilent) AegisShapes.MorphedActive else AegisShapes.Pill
+    val borderColor = if (isRfSilent) colors.error else colors.outlineHighlight
     val bgColor = if (isRfSilent) colors.error else colors.surfaceContainerHigh
     val fgColor = if (isRfSilent) colors.onError else colors.textPrimary
 
     Box(
         modifier = modifier
-            .defaultMinSize(minWidth = 96.dp, minHeight = 56.dp)
-            .clip(if (isRfSilent) AegisShapes.MorphedActive else AegisShapes.Pill)
+            .defaultMinSize(minWidth = 86.dp, minHeight = 48.dp)
+            .clip(shape)
             .background(bgColor)
-            .border(AegisShapes.BorderWidth, borderColor, if (isRfSilent) AegisShapes.MorphedActive else AegisShapes.Pill)
+            .border(AegisShapes.BorderWidth, borderColor, shape)
             .semantics {
                 contentDescription = if (isRfSilent) {
                     "RF Silent enabled. Hold 0.8 seconds to re-enable radio."
@@ -314,31 +396,35 @@ fun RfSilentHoldToggle(
                     modifier = Modifier
                         .fillMaxHeight()
                         .fillMaxWidth(holdProgress)
-                        .background(colors.primary.copy(alpha = 0.35f)),
+                        .background(colors.primary.copy(alpha = 0.45f)),
                 )
             }
         }
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             Icon(
                 imageVector = if (isRfSilent) Icons.Filled.BluetoothDisabled else Icons.Filled.WifiTethering,
                 contentDescription = null,
-                tint = fgColor,
-                modifier = Modifier.size(16.dp),
+                tint = if (isRfSilent) fgColor else colors.secondary,
+                modifier = Modifier.size(15.dp),
             )
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
                 Text(
                     text = if (isRfSilent) "RF-OFF" else "RF-ON",
-                    style = type.log.copy(fontWeight = FontWeight.Bold),
+                    style = type.log.copy(fontWeight = FontWeight.Bold, fontSize = 11.sp, lineHeight = 13.sp),
                     color = fgColor,
+                    maxLines = 1,
+                    softWrap = false,
                 )
                 Text(
-                    text = "Hold .8s",
-                    style = type.log,
-                    color = fgColor.copy(alpha = 0.85f),
+                    text = if (isHolding) "HOLD…" else "0.8s",
+                    style = type.log.copy(fontSize = 9.5.sp, lineHeight = 11.sp),
+                    color = fgColor.copy(alpha = 0.78f),
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
         }
@@ -350,10 +436,14 @@ fun RfSilentHoldToggle(
 fun StatusDetailBottomSheet(
     kind: StatusSheetKind,
     state: AegisShellState,
+    navState: NavUiState = NavUiState(telemetry = state.telemetry),
+    meshState: MeshUiState = MeshUiState(),
     onDismiss: () -> Unit,
     onSelectPowerProfile: (PowerProfile) -> Unit,
     onToggleNightRed: () -> Unit,
     onOpenProvisioning: () -> Unit,
+    onNavigateTo: (AegisDestination) -> Unit = {},
+    onOpenSettings: () -> Unit = {},
 ) {
     val colors = AegisTheme.colors
     val type = AegisTheme.typography
@@ -362,113 +452,307 @@ fun StatusDetailBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = colors.surfaceContainerLow,
         contentColor = colors.textPrimary,
+        shape = AegisShapes.SheetTop,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp)
-                .padding(bottom = 24.dp),
+                .padding(horizontal = 20.dp, vertical = 8.dp)
+                .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             when (kind) {
                 StatusSheetKind.GNSS -> {
-                    Text("GNSS TELEMETRY", style = type.heading, color = colors.primary)
-                    Text(
-                        text = "Mode: ${state.telemetry.mode.name} • Sats used: ${state.telemetry.satsUsed}/${state.telemetry.satsInView}",
-                        style = type.telemetryMedium,
-                        color = colors.textPrimary,
+                    val tel = state.telemetry
+                    val locked = tel.mode == TelemetryMode.GNSS
+                    SheetHeaderRow(
+                        kicker = "LIVE HARDWARE TELEMETRY",
+                        title = "GNSS & Barometer",
+                        badgeText = tel.mode.name,
+                        badgeColor = if (locked) colors.secondary else colors.warning,
                     )
-                    Text(
-                        text = if (state.telemetry.latitude != null && state.telemetry.longitude != null) {
-                            "Lat ${state.telemetry.latitude}, Lon ${state.telemetry.longitude} (±${state.telemetry.accuracyMeters ?: "--"} m)"
-                        } else {
-                            "No GNSS fix acquired yet. Raw GPS_PROVIDER activates in Phase 3."
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        DiagnosticMetricBox(
+                            label = "SATELLITES",
+                            value = "${tel.satsUsed} / ${tel.satsInView}",
+                            accent = if (locked) colors.secondary else colors.textSecondary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        DiagnosticMetricBox(
+                            label = "ACCURACY",
+                            value = tel.accuracyMeters?.let { "±${AegisUnitFormat.distance(it.toDouble(), state.useImperialUnits)}" } ?: "--",
+                            accent = colors.primary,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+
+                    val coordDisplay = if (tel.latitude != null && tel.longitude != null) {
+                        GeoMath.formatCoordinate(tel.latitude, tel.longitude, navState.coordinateFormat)
+                    } else {
+                        "Acquiring satellite lock (move to open sky)"
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(AegisShapes.BentoTile)
+                            .background(colors.surfaceContainerHigh)
+                            .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.BentoTile)
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = "POSITION (${navState.coordinateFormat.shortLabel})",
+                            style = type.log.copy(fontWeight = FontWeight.Bold),
+                            color = colors.textSecondary,
+                        )
+                        Text(
+                            text = coordDisplay,
+                            style = type.telemetryMedium,
+                            color = colors.textPrimary,
+                        )
+                        val altStr = tel.altitudeMeters?.let { AegisUnitFormat.altitude(it, state.useImperialUnits) } ?: "--"
+                        val baroStr = tel.pressureHpa?.let { AegisUnitFormat.pressure(it, state.useImperialUnits) } ?: "No sensor"
+                        val ageStr = tel.fixAgeSeconds?.let { "${it}s ago" } ?: "waiting"
+                        Text(
+                            text = "Alt $altStr • Baro $baroStr • Fix $ageStr",
+                            style = type.log,
+                            color = colors.textSecondary,
+                        )
+                    }
+
+                    SheetPrimaryButton(
+                        icon = Icons.Filled.Explore,
+                        label = "Open Tactical Navigation Map",
+                        testTag = "sheet_open_nav",
+                        onClick = {
+                            onDismiss()
+                            onNavigateTo(AegisDestination.NAV)
                         },
-                        style = type.body,
-                        color = colors.textSecondary,
                     )
                 }
 
                 StatusSheetKind.AI_ENGINE -> {
-                    Text("ON-DEVICE GEMMA 4", style = type.heading, color = colors.primary)
-                    Text(
-                        text = "Device Tier: ${state.deviceTier.name} • Free RAM: ${state.availableRamMb} MB",
-                        style = type.telemetryMedium,
-                        color = colors.textPrimary,
+                    val llm = state.llmState
+                    val ready = llm is LlmEngineState.Ready
+                    SheetHeaderRow(
+                        kicker = "ON-DEVICE INFERENCE",
+                        title = "Gemma 4 Engine",
+                        badgeText = when (llm) {
+                            is LlmEngineState.Ready -> llm.backend.name
+                            is LlmEngineState.Loading -> "LOADING"
+                            is LlmEngineState.Generating -> "ACTIVE"
+                            is LlmEngineState.Failed -> "OFFLINE"
+                            else -> "IDLE"
+                        },
+                        badgeColor = if (ready) colors.secondary else colors.primary,
                     )
-                    Text(
-                        text = "State: ${state.llmState}",
-                        style = type.body,
-                        color = colors.textSecondary,
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = 56.dp)
-                            .clip(AegisShapes.Pill)
-                            .background(colors.primary)
-                            .clickable {
-                                onDismiss()
-                                onOpenProvisioning()
-                            }
-                            .padding(14.dp)
-                            .testTag("sheet_open_provisioning"),
-                        contentAlignment = Alignment.Center,
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Text(
-                            "Open Provisioning Checklist",
-                            style = type.label.copy(fontWeight = FontWeight.Bold),
-                            color = colors.onPrimary,
+                        DiagnosticMetricBox(
+                            label = "DEVICE TIER",
+                            value = state.deviceTier.name.replace("TIER_", "T-"),
+                            accent = colors.primary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        DiagnosticMetricBox(
+                            label = "FREE RAM",
+                            value = if (state.availableRamMb > 0) "${state.availableRamMb} MB" else "--",
+                            accent = colors.secondary,
+                            modifier = Modifier.weight(1f),
                         )
                     }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(AegisShapes.BentoTile)
+                            .background(colors.surfaceContainerHigh)
+                            .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.BentoTile)
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text("RUNTIME STATUS", style = type.log.copy(fontWeight = FontWeight.Bold), color = colors.textSecondary)
+                        Text(
+                            text = when (llm) {
+                                is LlmEngineState.Ready -> "Model loaded (${llm.backend.name} delegate). Strictly offline — zero network calls."
+                                is LlmEngineState.Loading -> "Initializing local LiteRT-LM weights (${llm.backend.name})…"
+                                is LlmEngineState.Generating -> "Streaming local response with Glass-Box hardware tools…"
+                                is LlmEngineState.Failed -> llm.message
+                                LlmEngineState.Unloaded -> "Unloaded to conserve RAM/battery. Open Provisioning to verify or download weights."
+                                LlmEngineState.Closing -> "Releasing delegate memory…"
+                            },
+                            style = type.body,
+                            color = colors.textPrimary,
+                        )
+                    }
+
+                    SheetPrimaryButton(
+                        icon = Icons.Filled.Memory,
+                        label = "Open Provisioning Checklist",
+                        testTag = "sheet_open_provisioning",
+                        onClick = {
+                            onDismiss()
+                            onOpenProvisioning()
+                        },
+                    )
                 }
 
                 StatusSheetKind.MESH_PEERS -> {
-                    Text("ZERO-NET MESH", style = type.heading, color = colors.primary)
-                    Text(
-                        text = if (state.isRfSilent) {
-                            "RF-SILENT IS ACTIVE: Advertising, scanning, and packet relays are halted."
-                        } else {
-                            "Discovered peers: ${state.meshPeerCount}. DTN ForegroundService activates in Phase 4."
+                    SheetHeaderRow(
+                        kicker = "OFFLINE DTN TRANSPORT",
+                        title = "Zero-Net Mesh",
+                        badgeText = if (state.isRfSilent) "RF-SILENT" else "${meshState.peers.size} PEERS",
+                        badgeColor = if (state.isRfSilent) colors.error else if (meshState.peers.isNotEmpty()) colors.secondary else colors.primary,
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        DiagnosticMetricBox(
+                            label = "CALLSIGN",
+                            value = meshState.localCallsign,
+                            accent = colors.primary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        DiagnosticMetricBox(
+                            label = "DTN QUEUE",
+                            value = "${meshState.messages.size} msgs",
+                            accent = colors.secondary,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(AegisShapes.BentoTile)
+                            .background(if (state.isRfSilent) colors.errorTint else colors.surfaceContainerHigh)
+                            .border(
+                                AegisShapes.BorderWidth,
+                                if (state.isRfSilent) colors.error else colors.outlineSubtle,
+                                AegisShapes.BentoTile,
+                            )
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = if (state.isRfSilent) {
+                                "RF-Silent hardware guard active — BLE advertising, Nearby Connections, and SOS broadcast are blocked."
+                            } else {
+                                "Transport: ${meshState.transportLabel} • ${meshState.nearbyBeaconState.statusMessage}"
+                            },
+                            style = type.body,
+                            color = if (state.isRfSilent) colors.error else colors.textPrimary,
+                        )
+                        if (!state.isRfSilent && meshState.peers.isNotEmpty()) {
+                            meshState.peers.take(3).forEach { peer ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.VerifiedUser,
+                                            contentDescription = null,
+                                            tint = if (peer.verified) colors.secondary else colors.primary,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                        Text(peer.displayName, style = type.log.copy(fontWeight = FontWeight.Bold), color = colors.textPrimary)
+                                    }
+                                    Text("${peer.lastRssi} dBm", style = type.log, color = colors.textSecondary)
+                                }
+                            }
+                        }
+                    }
+
+                    SheetPrimaryButton(
+                        icon = Icons.Filled.Hub,
+                        label = "Open Mesh Radar & DTN Chat",
+                        testTag = "sheet_open_mesh",
+                        onClick = {
+                            onDismiss()
+                            onNavigateTo(AegisDestination.MESH)
                         },
-                        style = type.body,
-                        color = if (state.isRfSilent) colors.error else colors.textSecondary,
                     )
                 }
 
                 StatusSheetKind.POWER_PROFILE -> {
-                    Text("POWER & DISPLAY", style = type.heading, color = colors.primary)
-                    Text(
-                        text = "Battery: ${state.batteryPct}% • Active: ${state.powerProfile.label}",
-                        style = type.telemetryMedium,
-                        color = colors.textPrimary,
+                    SheetHeaderRow(
+                        kicker = "ENDURANCE & OPTICS",
+                        title = "Power & Display",
+                        badgeText = "${state.batteryPct}%",
+                        badgeColor = when {
+                            state.batteryPct < 15 -> colors.error
+                            state.batteryPct < 30 -> colors.warning
+                            else -> colors.secondary
+                        },
                     )
+
+                    LinearProgressIndicator(
+                        progress = { (state.batteryPct / 100f).coerceIn(0f, 1f) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(AegisShapes.Capsule),
+                        color = when {
+                            state.batteryPct < 15 -> colors.error
+                            state.batteryPct < 30 -> colors.warning
+                            else -> colors.secondary
+                        },
+                        trackColor = colors.surfaceContainerHigh,
+                    )
+
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         PowerProfile.entries.forEach { profile ->
                             val selected = state.powerProfile == profile
+                            val shape = if (selected) AegisShapes.MorphedActive else AegisShapes.Pill
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .defaultMinSize(minHeight = 56.dp)
-                                    .clip(if (selected) AegisShapes.MorphedActive else AegisShapes.Pill)
+                                    .clip(shape)
                                     .background(if (selected) colors.primaryTint else colors.surfaceContainerHigh)
                                     .border(
                                         AegisShapes.BorderWidth,
                                         if (selected) colors.primary else colors.outlineSubtle,
-                                        if (selected) AegisShapes.MorphedActive else AegisShapes.Pill,
+                                        shape,
                                     )
                                     .clickable { onSelectPowerProfile(profile) }
-                                    .padding(12.dp)
+                                    .padding(horizontal = 14.dp, vertical = 12.dp)
                                     .testTag("power_profile_${profile.name.lowercase()}"),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
                             ) {
-                                Text(
-                                    profile.label,
-                                    style = type.body.copy(fontWeight = FontWeight.Bold),
-                                    color = if (selected) colors.primary else colors.textPrimary,
-                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        profile.label,
+                                        style = type.body.copy(fontWeight = FontWeight.Bold),
+                                        color = if (selected) colors.primary else colors.textPrimary,
+                                    )
+                                    Text(
+                                        profile.gnssIntervalLabel,
+                                        style = type.log.copy(fontWeight = FontWeight.Bold),
+                                        color = if (selected) colors.primary else colors.textSecondary,
+                                    )
+                                }
                                 Text(
                                     profile.description,
                                     style = type.label,
@@ -477,13 +761,14 @@ fun StatusDetailBottomSheet(
                             }
                         }
                     }
+
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = 56.dp)
-                            .clip(AegisShapes.Pill)
+                            .clip(AegisShapes.BentoTile)
                             .background(colors.surfaceContainerHigh)
-                            .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.Pill)
+                            .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.BentoTile)
                             .clickable(role = Role.Switch) { onToggleNightRed() }
                             .padding(horizontal = 14.dp, vertical = 10.dp)
                             .testTag("toggle_night_red"),
@@ -493,6 +778,7 @@ fun StatusDetailBottomSheet(
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f),
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.NightsStay,
@@ -500,8 +786,8 @@ fun StatusDetailBottomSheet(
                                 tint = colors.primary,
                             )
                             Column {
-                                Text("Night-Vision Red-Shift", style = type.body, color = colors.textPrimary)
-                                Text("Caps pixel luminance ≤ #EF9A9A", style = type.label, color = colors.textSecondary)
+                                Text("Night-Vision Red-Shift", style = type.body.copy(fontWeight = FontWeight.SemiBold), color = colors.textPrimary)
+                                Text("Scotopic mode • luminance ≤ #EF9A9A", style = type.label, color = colors.textSecondary)
                             }
                         }
                         Switch(
@@ -509,9 +795,112 @@ fun StatusDetailBottomSheet(
                             onCheckedChange = { onToggleNightRed() },
                         )
                     }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .clip(AegisShapes.Pill)
+                            .background(colors.surfaceContainerHigh)
+                            .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.Pill)
+                            .clickable {
+                                onDismiss()
+                                onOpenSettings()
+                            }
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                            .testTag("sheet_open_all_settings"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(Icons.Filled.Tune, contentDescription = null, tint = colors.primary, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("All Field Settings (Units, Coords, Security)", style = type.label.copy(fontWeight = FontWeight.Bold), color = colors.primary)
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SheetHeaderRow(
+    kicker: String,
+    title: String,
+    badgeText: String,
+    badgeColor: Color,
+) {
+    val colors = AegisTheme.colors
+    val type = AegisTheme.typography
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
+            Text(kicker, style = type.log.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.sp), color = colors.primary)
+            Text(title, style = type.heading, color = colors.textPrimary)
+        }
+        Row(
+            modifier = Modifier
+                .clip(AegisShapes.Capsule)
+                .background(badgeColor.copy(alpha = 0.16f))
+                .border(AegisShapes.BorderWidth, badgeColor.copy(alpha = 0.5f), AegisShapes.Capsule)
+                .padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Box(Modifier.size(6.dp).clip(CircleShape).background(badgeColor))
+            Text(badgeText, style = type.log.copy(fontWeight = FontWeight.Bold), color = badgeColor)
+        }
+    }
+}
+
+@Composable
+private fun DiagnosticMetricBox(
+    label: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier,
+) {
+    val colors = AegisTheme.colors
+    val type = AegisTheme.typography
+    Column(
+        modifier = modifier
+            .clip(AegisShapes.BentoTile)
+            .background(colors.surfaceContainerHigh)
+            .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.BentoTile)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(label, style = type.log.copy(fontWeight = FontWeight.Bold), color = colors.textSecondary)
+        Text(value, style = type.telemetryMedium.copy(fontWeight = FontWeight.Bold), color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun SheetPrimaryButton(
+    icon: ImageVector,
+    label: String,
+    testTag: String,
+    onClick: () -> Unit,
+) {
+    val colors = AegisTheme.colors
+    val type = AegisTheme.typography
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 52.dp)
+            .clip(AegisShapes.Pill)
+            .background(colors.primary)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Icon(icon, contentDescription = null, tint = colors.onPrimary, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(label, style = type.label.copy(fontWeight = FontWeight.Bold), color = colors.onPrimary)
     }
 }
 
@@ -560,18 +949,6 @@ private fun PreviewStatusStripNightRed() {
                 telemetry = TelemetrySnapshot(mode = TelemetryMode.GNSS, satsUsed = 7),
                 batteryPct = 24,
             ),
-            onOpenSheet = {},
-            onToggleRfSilent = {},
-        )
-    }
-}
-
-@Preview(name = "StatusStrip - 200% Font Scale", showBackground = true, fontScale = 2.0f)
-@Composable
-private fun PreviewStatusStripLargeFont() {
-    AegisTheme {
-        GlobalStatusStrip(
-            state = AegisShellState(batteryPct = 42),
             onOpenSheet = {},
             onToggleRfSilent = {},
         )

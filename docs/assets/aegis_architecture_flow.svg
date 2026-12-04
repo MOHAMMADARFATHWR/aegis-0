@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 340" width="1200" height="340" role="img" aria-label="AEGIS-0 Offline-First Architecture Flow">
+  <defs>
+    <linearGradient id="archBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#06090D"/>
+      <stop offset="100%" stop-color="#0B1017"/>
+    </linearGradient>
+    <style>
+      .h { font-family: 'Space Grotesk', 'Segoe UI', system-ui, sans-serif; font-weight: 700; fill: #F8FAFC; }
+      .t { font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; font-weight: 500; fill: #94A3B8; }
+      .m { font-family: 'JetBrains Mono', ui-monospace, monospace; font-weight: 600; }
+      @keyframes flowDown { from { stroke-dashoffset: 36; } to { stroke-dashoffset: 0; } }
+      @keyframes flowRight { from { stroke-dashoffset: 28; } to { stroke-dashoffset: 0; } }
+      .bus-amber { stroke: #F59E0B; stroke-width: 2; stroke-dasharray: 6 6; fill: none; animation: flowDown 1.6s linear infinite; }
+      .bus-cyan { stroke: #38BDF8; stroke-width: 2; stroke-dasharray: 6 6; fill: none; animation: flowDown 1.8s linear infinite; }
+      .bus-green { stroke: #10B981; stroke-width: 2; stroke-dasharray: 6 6; fill: none; animation: flowDown 1.5s linear infinite; }
+      .bus-red { stroke: #EF4444; stroke-width: 2; stroke-dasharray: 5 5; fill: none; animation: flowRight 1.4s linear infinite; }
+    </style>
+  </defs>
+
+  <rect width="1200" height="340" rx="18" fill="url(#archBg)" stroke="#1E293B" stroke-width="1.5"/>
+
+  <!-- Header label -->
+  <text x="28" y="34" class="m" font-size="12" fill="#F59E0B" letter-spacing="2">SYSTEM ARCHITECTURE // 100% ON-DEVICE EXECUTION PIPELINE</text>
+  <rect x="938" y="16" width="234" height="24" rx="12" fill="#2A0F12" stroke="#EF4444" stroke-opacity="0.6"/>
+  <text x="954" y="32" class="m" font-size="11" fill="#FCA5A5">⚡ RF-SILENT HARDWARE GATE</text>
+
+  <!-- Row 1: 4 Tactical UI Hubs -->
+  <g transform="translate(28, 56)">
+    <!-- COMMAND -->
+    <rect x="0" y="0" width="265" height="74" rx="14" fill="#0F172A" stroke="#F59E0B" stroke-opacity="0.65" stroke-width="1.4"/>
+    <text x="16" y="25" class="h" font-size="14" fill="#FBBF24">01 • COMMAND HUB</text>
+    <text x="16" y="45" class="t" font-size="11.5">Gemma 4 E2B / E4B • Tool Sandbox</text>
+    <text x="16" y="62" class="m" font-size="10.5" fill="#64748B">Bento HUD • Voice • Multimodal</text>
+
+    <!-- NAV -->
+    <rect x="293" y="0" width="265" height="74" rx="14" fill="#0F172A" stroke="#38BDF8" stroke-opacity="0.65" stroke-width="1.4"/>
+    <text x="309" y="25" class="h" font-size="14" fill="#38BDF8">02 • TACTICAL NAV</text>
+    <text x="309" y="45" class="t" font-size="11.5">MapLibre TextureView • PMTiles v3</text>
+    <text x="309" y="62" class="m" font-size="10.5" fill="#64748B">OSM A* Walking • GPX • Compass</text>
+
+    <!-- MESH -->
+    <rect x="586" y="0" width="265" height="74" rx="14" fill="#0F172A" stroke="#10B981" stroke-opacity="0.65" stroke-width="1.4"/>
+    <text x="602" y="25" class="h" font-size="14" fill="#34D399">03 • OFF-GRID MESH</text>
+    <text x="602" y="45" class="t" font-size="11.5">BLE GATT + Nearby DTN Relay</text>
+    <text x="602" y="62" class="m" font-size="10.5" fill="#64748B">Ed25519 Signed • Slide-to-SOS</text>
+
+    <!-- INTEL -->
+    <rect x="879" y="0" width="265" height="74" rx="14" fill="#0F172A" stroke="#A78BFA" stroke-opacity="0.65" stroke-width="1.4"/>
+    <text x="895" y="25" class="h" font-size="14" fill="#C4B5FD">04 • INTEL &amp; TOOLS</text>
+    <text x="895" y="45" class="t" font-size="11.5">Manual Vault FTS5 • RF Scanner</text>
+    <text x="895" y="62" class="m" font-size="10.5" fill="#64748B">Morse • Solar • Duress &amp; Wipe</text>
+  </g>
+
+  <!-- Animated Vertical Signal Buses -->
+  <path class="bus-amber" d="M 160 130 L 160 176"/>
+  <path class="bus-cyan" d="M 453 130 L 453 176"/>
+  <path class="bus-green" d="M 746 130 L 746 176"/>
+  <path class="bus-amber" d="M 1039 130 L 1039 176"/>
+
+  <!-- Row 2: Encrypted Core & Local Engines -->
+  <g transform="translate(28, 176)">
+    <rect x="0" y="0" width="760" height="62" rx="14" fill="#0D1520" stroke="#334155" stroke-width="1.4"/>
+    <text x="18" y="25" class="h" font-size="13.5" fill="#E2E8F0">ENCRYPTED LOCAL CORE  •  SQLCipher AES-256 + Android Keystore + LiteRT-LM</text>
+    <text x="18" y="46" class="m" font-size="11" fill="#34D399">Room DB (Waypoints • Tracks • Mesh • RF • FTS5 Vault)  |  R-Tree POI Index  |  SHA-256 Verified Assets</text>
+
+    <!-- Security / Kill-Switch Engine -->
+    <rect x="784" y="0" width="360" height="62" rx="14" fill="#1C0F13" stroke="#EF4444" stroke-opacity="0.65" stroke-width="1.4"/>
+    <text x="802" y="25" class="h" font-size="13.5" fill="#FCA5A5">SECURITY &amp; SAFETY ENFORCER</text>
+    <text x="802" y="46" class="m" font-size="10.5" fill="#F87171">0.8s RF-Silent • 1.2s TX Hold • Duress Vault • 3s Wipe</text>
+  </g>
+
+  <!-- Animated Bus to Hardware HAL -->
+  <path class="bus-green" d="M 408 238 L 408 272"/>
+  <path class="bus-red" d="M 964 238 L 964 272"/>
+
+  <!-- Row 3: Android Hardware HAL Layer -->
+  <g transform="translate(28, 272)">
+    <rect x="0" y="0" width="1144" height="46" rx="12" fill="#090E14" stroke="#1E293B" stroke-width="1.2"/>
+    <text x="20" y="28" class="m" font-size="11.5" fill="#94A3B8">
+      HARDWARE HAL:   GNSS Satellite Fix   •   Tilt-Compensated Magnetometer   •   Barometric Storm Watch   •   Step Dead-Reckoning   •   Torch ITU Morse   •   BLE / Nearby Radio
+    </text>
+  </g>
+</svg>

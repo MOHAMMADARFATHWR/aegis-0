@@ -42,6 +42,8 @@ interface ShellPreferences {
     fun setPinFailedAttempts(count: Int) = Unit
     fun getPinLockoutUntilMs(): Long = 0L
     fun setPinLockoutUntilMs(timestampMs: Long) = Unit
+    fun isImperialUnits(): Boolean = false
+    fun setImperialUnits(enabled: Boolean) = Unit
     fun clearAll() = Unit
 }
 
@@ -161,6 +163,9 @@ class AndroidShellPreferences(context: Context) : ShellPreferences {
     override fun getPinLockoutUntilMs(): Long = prefs.getLong(KEY_PIN_LOCKOUT_UNTIL, 0L)
     override fun setPinLockoutUntilMs(timestampMs: Long) { prefs.edit().putLong(KEY_PIN_LOCKOUT_UNTIL, timestampMs.coerceAtLeast(0L)).commit() }
 
+    override fun isImperialUnits(): Boolean = prefs.getBoolean(KEY_IMPERIAL_UNITS, false)
+    override fun setImperialUnits(enabled: Boolean) { prefs.edit().putBoolean(KEY_IMPERIAL_UNITS, enabled).apply() }
+
     override fun clearAll() {
         prefs.edit().clear().commit()
     }
@@ -181,5 +186,6 @@ class AndroidShellPreferences(context: Context) : ShellPreferences {
         const val KEY_DURESS_ACTIVE = "duress_vault_active"
         const val KEY_PIN_FAILED_ATTEMPTS = "pin_failed_attempts"
         const val KEY_PIN_LOCKOUT_UNTIL = "pin_lockout_until_ms"
+        const val KEY_IMPERIAL_UNITS = "imperial_units_enabled"
     }
 }

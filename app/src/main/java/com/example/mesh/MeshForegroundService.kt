@@ -35,9 +35,9 @@ class MeshForegroundService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var transport: MeshTransport? = null
     private var relayJob: Job? = null
-    private lateinit var meshRepo: MeshRepository
+    private var meshRepo: MeshRepository? = null
     private lateinit var prefs: AndroidShellPreferences
-    private lateinit var nearbyBeaconManager: NearbySosBeaconManager
+    private var nearbyBeaconManager: NearbySosBeaconManager? = null
 
     @Volatile
     private var lastPeerCount: Int = 0
@@ -48,69 +48,80 @@ class MeshForegroundService : Service() {
     override fun onCreate() {
         super.onCreate()
         prefs = AndroidShellPreferences(applicationContext)
-        meshRepo = MeshRepository.getOrCreate(applicationContext)
-        nearbyBeaconManager = NearbySosBeaconManager.getInstance(applicationContext)
-        meshRepo.onIncomingSosDetected = { packet ->
-            nearbyBeaconManager.recordMeshSosAlert(packet, sourceTransport = "BluetoothMesh")
+        meshRepo = runCatching { MeshRepository.getOrCreate(applicationContext) }.getOrNull()
+        nearbyBeaconManager = runCatching { NearbySosBeaconManager.getInstance(applicationContext) }.getOrNull()
+        meshRepo?.onIncomingSosDetected = { packet ->
+            nearbyBeaconManager?.recordMeshSosAlert(packet, sourceTransport = "BluetoothMesh")
         }
-        createNotificationChannel()
+        runCatching { createNotificationChannel() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
+        val action = intent?.action
+        when (action) {
             ACTION_ENABLE_RF_SILENT -> {
                 prefs.setRfSilent(true)
                 sosBroadcastActive = false
-                nearbyBeaconManager.stopAllForRfSilent()
+                runCatching { nearbyBeaconManager?.stopAllForRfSilent() }
                 stopMeshTransport()
-                updateNotification(rfSilent = true, peerCount = 0)
+                runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                stopSelf()
                 return START_NOT_STICKY
-            }
-            ACTION_SYNC_RF_STATE -> {
-                val rfSilent = prefs.isRfSilent()
-                if (rfSilent) {
-                    sosBroadcastActive = false
-                    nearbyBeaconManager.stopAllForRfSilent()
-                    stopMeshTransport()
-                    updateNotification(rfSilent = true, peerCount = 0)
-                    return START_NOT_STICKY
-                }
             }
             ACTION_STOP_SOS_BROADCAST -> {
                 sosBroadcastActive = false
-                nearbyBeaconManager.stopPublishing()
-                updateNotification(rfSilent = prefs.isRfSilent(), peerCount = lastPeerCount)
-                return START_STICKY
+                runCatching { nearbyBeaconManager?.stopPublishing() }
+                if (prefs.isRfSilent() || !hasConnectedDevicePermissions(applicationContext)) {
+                    runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                runCatching { updateNotification(rfSilent = false, peerCount = lastPeerCount) }
+                return START_NOT_STICKY
             }
             ACTION_STOP -> {
                 sosBroadcastActive = false
-                nearbyBeaconManager.stopAllForRfSilent()
+                runCatching { nearbyBeaconManager?.stopAllForRfSilent() }
                 stopMeshTransport()
-                stopForeground(STOP_FOREGROUND_REMOVE)
+                runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
                 stopSelf()
                 return START_NOT_STICKY
             }
         }
 
         val rfSilent = prefs.isRfSilent()
-        if (intent?.action == ACTION_START_SOS_BROADCAST && !rfSilent) {
+        if (rfSilent || !hasConnectedDevicePermissions(applicationContext)) {
+            sosBroadcastActive = false
+            runCatching { nearbyBeaconManager?.stopAllForRfSilent() }
+            stopMeshTransport()
+            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        val fgStarted = runCatching {
+            startForegroundCompat(buildNotification(rfSilent = false, peerCount = lastPeerCount))
+            true
+        }.getOrDefault(false)
+
+        if (!fgStarted) {
+            stopMeshTransport()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        if (action == ACTION_START_SOS_BROADCAST) {
             sosBroadcastActive = true
             val rawBytes = intent.getByteArrayExtra(EXTRA_SOS_PACKET_BYTES)
             val sosPacket = rawBytes?.let { SosEmergencyPacket.fromWireBytes(it).getOrNull() }
             if (sosPacket != null) {
-                nearbyBeaconManager.publishEmergencyPacket(sosPacket)
+                runCatching { nearbyBeaconManager?.publishEmergencyPacket(sosPacket) }
             }
         }
 
-        startForegroundCompat(buildNotification(rfSilent = rfSilent, peerCount = lastPeerCount))
-        if (!rfSilent) {
-            startMeshTransport()
-            nearbyBeaconManager.ensureSubscriptionsActive()
-        } else {
-            nearbyBeaconManager.stopAllForRfSilent()
-            stopMeshTransport()
-        }
-        return START_STICKY
+        runCatching { startMeshTransport() }
+        runCatching { nearbyBeaconManager?.ensureSubscriptionsActive() }
+        return START_NOT_STICKY
     }
 
     private fun startForegroundCompat(notification: Notification) {
@@ -127,7 +138,8 @@ class MeshForegroundService : Service() {
 
     private fun startMeshTransport() {
         if (transport != null) return
-        val localName = meshRepo.crypto.identity.shortCallsign()
+        val repo = meshRepo ?: return
+        val localName = repo.crypto.identity.shortCallsign()
         val activeTransport = MeshTransportFactory.create(applicationContext, localName)
         transport = activeTransport
         activeTransport.start()
@@ -135,55 +147,60 @@ class MeshForegroundService : Service() {
         relayJob?.cancel()
         relayJob = serviceScope.launch {
             launch {
-                activeTransport.peers.collect { peerList ->
-                    lastPeerCount = peerList.size
-                    meshRepo.recordTransportPeers(peerList)
-                    updateNotification(rfSilent = prefs.isRfSilent(), peerCount = peerList.size)
-                    // Announce public Ed25519/X25519 keys on connection
-                    val announceBytes = meshRepo.buildKeyAnnouncePacket().encode()
-                    peerList.forEach { peer ->
-                        activeTransport.send(peer.transportPeerId, announceBytes)
+                runCatching {
+                    activeTransport.peers.collect { peerList ->
+                        lastPeerCount = peerList.size
+                        repo.recordTransportPeers(peerList)
+                        runCatching { updateNotification(rfSilent = prefs.isRfSilent(), peerCount = peerList.size) }
+                        val announceBytes = repo.buildKeyAnnouncePacket().encode()
+                        peerList.forEach { peer ->
+                            runCatching { activeTransport.send(peer.transportPeerId, announceBytes) }
+                        }
                     }
                 }
             }
             launch {
-                activeTransport.incoming.collect { raw ->
-                    val ackOrNull = meshRepo.handleIncomingBytes(
-                        rawBytes = raw.bytes,
-                        fromTransportPeerId = raw.fromTransportPeerId,
-                        rssiDbm = raw.rssiDbm,
-                    )
-                    if (ackOrNull != null && !prefs.isRfSilent()) {
-                        activeTransport.send(raw.fromTransportPeerId, ackOrNull.encode())
+                runCatching {
+                    activeTransport.incoming.collect { raw ->
+                        val ackOrNull = repo.handleIncomingBytes(
+                            rawBytes = raw.bytes,
+                            fromTransportPeerId = raw.fromTransportPeerId,
+                            rssiDbm = raw.rssiDbm,
+                        )
+                        if (ackOrNull != null && !prefs.isRfSilent()) {
+                            runCatching { activeTransport.send(raw.fromTransportPeerId, ackOrNull.encode()) }
+                        }
                     }
                 }
             }
             launch {
                 while (isActive) {
-                    if (!prefs.isRfSilent()) {
-                        val connectedIds = meshRepo.livePeers.value.map { it.peerId }
-                        for (peerId in connectedIds) {
-                            val due = meshRepo.router.selectPacketsForPeer(peerId)
-                            for (env in due) {
-                                val frames = FragmentReassembler.fragmentAndSign(
-                                    basePacket = env.packet,
-                                    signer = meshRepo.crypto::signBytes,
-                                )
-                                var allOk = true
-                                for (frame in frames) {
-                                    if (activeTransport.send(peerId, frame.encode()).isFailure) {
-                                        allOk = false
-                                        break
+                    runCatching {
+                        if (!prefs.isRfSilent()) {
+                            val connectedIds = repo.livePeers.value.map { it.peerId }
+                            for (peerId in connectedIds) {
+                                val due = repo.router.selectPacketsForPeer(peerId)
+                                for (env in due) {
+                                    val frames = FragmentReassembler.fragmentAndSign(
+                                        basePacket = env.packet,
+                                        signer = repo.crypto::signBytes,
+                                    )
+                                    var allOk = true
+                                    for (frame in frames) {
+                                        if (activeTransport.send(peerId, frame.encode()).isFailure) {
+                                            allOk = false
+                                            break
+                                        }
                                     }
-                                }
-                                if (allOk) {
-                                    val updated = meshRepo.router.markForwarded(env.msgIdHex, peerId)
-                                    if (updated != null) {
-                                        meshRepo.updateMessageState(
-                                            updated.msgIdHex,
-                                            updated.deliveryState.label,
-                                            updated.hopCount,
-                                        )
+                                    if (allOk) {
+                                        val updated = repo.router.markForwarded(env.msgIdHex, peerId)
+                                        if (updated != null) {
+                                            repo.updateMessageState(
+                                                updated.msgIdHex,
+                                                updated.deliveryState.label,
+                                                updated.hopCount,
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -198,14 +215,14 @@ class MeshForegroundService : Service() {
     private fun stopMeshTransport() {
         relayJob?.cancel()
         relayJob = null
-        transport?.stop()
+        runCatching { transport?.stop() }
         transport = null
         lastPeerCount = 0
     }
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             val channel = NotificationChannel(
                 CHANNEL_ID,
                 "AEGIS-0 DTN Mesh Relay",
@@ -257,11 +274,11 @@ class MeshForegroundService : Service() {
 
     private fun updateNotification(rfSilent: Boolean, peerCount: Int) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        nm.notify(NOTIFICATION_ID, buildNotification(rfSilent, peerCount))
+        runCatching { nm.notify(NOTIFICATION_ID, buildNotification(rfSilent, peerCount)) }
     }
 
     override fun onDestroy() {
-        meshRepo.onIncomingSosDetected = null
+        meshRepo?.onIncomingSosDetected = null
         stopMeshTransport()
         serviceScope.cancel()
         super.onDestroy()
@@ -279,7 +296,40 @@ class MeshForegroundService : Service() {
         const val ACTION_STOP = "com.example.mesh.STOP"
         const val EXTRA_SOS_PACKET_BYTES = "extra_sos_packet_bytes"
 
+        fun hasConnectedDevicePermissions(context: Context): Boolean {
+            return runCatching {
+                val scan = androidx.core.content.ContextCompat.checkSelfPermission(
+                    context,
+                    android.Manifest.permission.BLUETOOTH_SCAN,
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                val adv = androidx.core.content.ContextCompat.checkSelfPermission(
+                    context,
+                    android.Manifest.permission.BLUETOOTH_ADVERTISE,
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                val conn = androidx.core.content.ContextCompat.checkSelfPermission(
+                    context,
+                    android.Manifest.permission.BLUETOOTH_CONNECT,
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                scan && adv && conn
+            }.getOrDefault(false)
+        }
+
+        fun stopForRfSilent(context: Context) {
+            runCatching {
+                context.stopService(Intent(context, MeshForegroundService::class.java))
+            }
+        }
+
         fun syncWithRfState(context: Context) {
+            val rfSilent = runCatching { AndroidShellPreferences(context.applicationContext).isRfSilent() }
+                .getOrDefault(true)
+            if (rfSilent) {
+                stopForRfSilent(context)
+                return
+            }
+            if (!hasConnectedDevicePermissions(context)) {
+                return
+            }
             val intent = Intent(context, MeshForegroundService::class.java).apply {
                 action = ACTION_SYNC_RF_STATE
             }
@@ -293,6 +343,9 @@ class MeshForegroundService : Service() {
         }
 
         fun startSosBroadcast(context: Context, packet: SosEmergencyPacket) {
+            val rfSilent = runCatching { AndroidShellPreferences(context.applicationContext).isRfSilent() }
+                .getOrDefault(true)
+            if (rfSilent || !hasConnectedDevicePermissions(context)) return
             val intent = Intent(context, MeshForegroundService::class.java).apply {
                 action = ACTION_START_SOS_BROADCAST
                 putExtra(EXTRA_SOS_PACKET_BYTES, packet.toWireBytes())
@@ -311,11 +364,7 @@ class MeshForegroundService : Service() {
                 action = ACTION_STOP_SOS_BROADCAST
             }
             runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    context.startForegroundService(intent)
-                } else {
-                    context.startService(intent)
-                }
+                context.startService(intent)
             }
         }
 

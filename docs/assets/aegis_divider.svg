@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 16" width="1200" height="16" role="img" aria-label="Tactical telemetry divider">
+  <defs>
+    <linearGradient id="pulseBar" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0"/>
+      <stop offset="45%" stop-color="#F59E0B" stop-opacity="0.9"/>
+      <stop offset="55%" stop-color="#10B981" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#10B981" stop-opacity="0"/>
+    </linearGradient>
+    <style>
+      @keyframes slidePulse { 0% { transform: translateX(-320px); } 100% { transform: translateX(1200px); } }
+      .beam { animation: slidePulse 4.2s ease-in-out infinite; }
+    </style>
+  </defs>
+  <line x1="0" y1="8" x2="1200" y2="8" stroke="#1E293B" stroke-width="1.5"/>
+  <rect class="beam" x="0" y="6.5" width="320" height="3" rx="1.5" fill="url(#pulseBar)"/>
+  <circle cx="600" cy="8" r="3" fill="#F59E0B"/>
+</svg>

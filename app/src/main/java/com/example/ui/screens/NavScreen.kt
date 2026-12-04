@@ -8,6 +8,12 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,11 +28,14 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -43,6 +52,7 @@ import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -62,16 +72,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -88,12 +102,14 @@ import com.example.data.db.WaypointEntity
 import com.example.hal.CoordinateFormat
 import com.example.hal.GeoMath
 import com.example.ui.components.CompassRingOverlay
+import com.example.ui.components.FloatingDockReservedHeight
 import com.example.ui.components.OfflineVectorMapView
 import com.example.ui.state.TelemetryMode
 import com.example.ui.state.TelemetrySnapshot
+import com.example.ui.theme.AegisMotion
 import com.example.ui.theme.AegisShapes
 import com.example.ui.theme.AegisTheme
-import java.util.Locale
+import com.example.ui.theme.AegisUnitFormat
 
 data class ActiveNavigationTarget(
     val label: String,
@@ -164,6 +180,7 @@ private val CUSTOM_POI_CATEGORIES = listOf(
 fun NavScreen(
     navState: NavUiState,
     nightRedMode: Boolean,
+    useImperialUnits: Boolean = false,
     dockVisible: Boolean,
     onBackToCommand: () -> Unit,
     onToggleTrueMagnetic: () -> Unit,
@@ -201,10 +218,12 @@ fun NavScreen(
 
     val colors = AegisTheme.colors
     val type = AegisTheme.typography
+    val reducedMotion = AegisTheme.reducedMotion
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
 
     var sheetExpanded by remember { mutableStateOf(false) }
+    var toolsExpanded by remember { mutableStateOf(false) }
     var recenterTrigger by remember { mutableIntStateOf(0) }
     var zoomDeltaSeq by remember { mutableIntStateOf(0) }
     var zoomDeltaAmount by remember { mutableDoubleStateOf(0.0) }
@@ -282,6 +301,14 @@ fun NavScreen(
         }
     }
 
+    var mapRendererUnavailable by remember(activeMapStyleJson) { mutableStateOf(false) }
+    val showVectorMap = activeMapStyleJson != null && !mapRendererUnavailable
+
+    val hasActiveTools = navState.isRecordingTrack ||
+        navState.isPickRoutePointsMode ||
+        navState.walkingRoute != null ||
+        downloadingTilesCount > 0
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -289,7 +316,7 @@ fun NavScreen(
             .testTag("nav_screen"),
     ) {
         // 1. Full-bleed MapLibre PMTiles / Cached-Region canvas OR Compass-only tactical grid fallback
-        if (activeMapStyleJson != null) {
+        if (showVectorMap && activeMapStyleJson != null) {
             OfflineVectorMapView(
                 styleJson = activeMapStyleJson,
                 nightRedMode = nightRedMode,
@@ -315,6 +342,7 @@ fun NavScreen(
                 onCameraCenterChanged = onMapCameraCenterChanged,
                 onMapTapLatLon = if (navState.isPickRoutePointsMode) onPickRoutePoint else null,
                 onLongPressLatLon = { lat, lon -> pendingWaypointCoords = lat to lon },
+                onMapUnavailable = { mapRendererUnavailable = true },
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
@@ -337,245 +365,8 @@ fun NavScreen(
             )
         }
 
-        // 2. Top-left Coordinate Format Switcher + Missing-Tile/Permission pills
-        Column(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            val formattedCoord = if (userLat != null && userLon != null) {
-                GeoMath.formatCoordinate(userLat, userLon, navState.coordinateFormat)
-            } else {
-                "NO GNSS FIX"
-            }
-
-            Row(
-                modifier = Modifier
-                    .defaultMinSize(minHeight = 48.dp)
-                    .clip(AegisShapes.Pill)
-                    .background(colors.surfaceBase.copy(alpha = 0.85f))
-                    .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.Pill)
-                    .clickable { onCycleCoordinateFormat() }
-                    .padding(horizontal = 10.dp, vertical = 8.dp)
-                    .testTag("coord_format_switcher"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = navState.coordinateFormat.shortLabel,
-                    style = type.log.copy(fontWeight = FontWeight.Bold),
-                    color = colors.primary,
-                )
-                Text(
-                    text = formattedCoord,
-                    style = type.log,
-                    color = colors.textPrimary,
-                )
-                IconButton(
-                    onClick = { clipboard.setText(AnnotatedString(formattedCoord)) },
-                    modifier = Modifier.size(32.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.ContentCopy,
-                        contentDescription = "Copy coordinates",
-                        tint = colors.primary,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-            }
-
-            if (navState.telemetry.mode == TelemetryMode.PERMISSION_DENIED) {
-                Row(
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = 48.dp)
-                        .clip(AegisShapes.Pill)
-                        .background(colors.errorTint)
-                        .border(AegisShapes.BorderWidth, colors.error, AegisShapes.Pill)
-                        .clickable {
-                            val hasFine = ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.ACCESS_FINE_LOCATION,
-                            ) == PackageManager.PERMISSION_GRANTED
-                            if (!hasFine) {
-                                fineLocationPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
-                            } else {
-                                val intent = Intent(
-                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                    Uri.fromParts("package", context.packageName, null),
-                                )
-                                runCatching { context.startActivity(intent) }
-                            }
-                        }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                        .testTag("nav_permission_fix"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Icon(Icons.Filled.GpsOff, contentDescription = null, tint = colors.error, modifier = Modifier.size(16.dp))
-                    Text("Location denied • Tap to grant", style = type.log, color = colors.error)
-                }
-            } else if (navState.pmTilesValidation is PmTilesValidation.Invalid) {
-                val pillText = when {
-                    usableCachedCount > 0 -> "OSM Offline • $usableCachedCount cached area${if (usableCachedCount == 1) "" else "s"}"
-                    navState.isMapNetworkOnline -> "OpenStreetMap (No API key) • Tap to cache"
-                    else -> "Compass-only • Cache OSM tiles or push PMTiles"
-                }
-                Row(
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = 48.dp)
-                        .clip(AegisShapes.Pill)
-                        .background(colors.surfaceContainerHigh.copy(alpha = 0.9f))
-                        .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.Pill)
-                        .clickable {
-                            if (usableCachedCount > 0 || navState.isMapNetworkOnline) {
-                                onOpenOfflineTiles()
-                            } else {
-                                onOpenProvisioning()
-                            }
-                        }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                        .testTag("nav_missing_tiles_pill"),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = pillText,
-                        style = type.log,
-                        color = if (usableCachedCount > 0) colors.secondary else colors.primary,
-                    )
-                }
-            }
-
-            if (activeMapStyleJson != null) {
-                CompassRingOverlay(
-                    headingDeg = navState.telemetry.headingDeg,
-                    trueNorth = navState.trueNorth,
-                    declinationDeg = navState.compassDeclinationDeg,
-                    declinationUnknown = navState.compassDeclinationUnknown,
-                    calibrationNeeded = navState.telemetry.compassCalNeeded,
-                    targetBearingDeg = targetMetrics?.second,
-                    onToggleTrueMagnetic = onToggleTrueMagnetic,
-                    compact = true,
-                    rotateMapWithHeading = navState.rotateMapWithHeading,
-                    onToggleMapHeadingUp = onToggleMapHeadingUp,
-                )
-
-                if (navState.pmTilesValidation is PmTilesValidation.Invalid) {
-                    Box(
-                        modifier = Modifier
-                            .clip(AegisShapes.Pill)
-                            .background(colors.surfaceBase.copy(alpha = 0.80f))
-                            .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.Pill)
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                            .testTag("osm_attribution_badge"),
-                    ) {
-                        Text(
-                            text = OsmTileHttpConfig.OSM_ATTRIBUTION,
-                            style = type.log,
-                            color = colors.textSecondary,
-                        )
-                    }
-                }
-            }
-        }
-
-        // 3. Top-right Map Action Buttons ([⌖], [Tiles], [+/-], [●REC], [Backtrack], [+WP])
-        Column(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            horizontalAlignment = Alignment.End,
-        ) {
-            NavActionButton(
-                icon = Icons.Filled.MyLocation,
-                label = if (navState.followUserLocation) "Follow ON" else "Center",
-                active = navState.followUserLocation,
-                activeColor = colors.secondary,
-                testTag = "nav_recenter_button",
-                onClick = {
-                    onSetFollowUserLocation(true)
-                    recenterTrigger++
-                },
-            )
-            NavActionButton(
-                icon = Icons.Filled.Download,
-                label = when {
-                    downloadingTilesCount > 0 -> "Caching…"
-                    usableCachedCount > 0 -> "Tiles ($usableCachedCount)"
-                    else -> "Tiles"
-                },
-                active = downloadingTilesCount > 0,
-                activeColor = colors.primary,
-                testTag = "nav_offline_tiles_button",
-                onClick = onOpenOfflineTiles,
-            )
-            NavActionButton(
-                icon = Icons.Filled.AltRoute,
-                label = if (navState.isPickRoutePointsMode) "Tap A→B" else "Walk A→B",
-                active = navState.isPickRoutePointsMode || navState.walkingRoute != null,
-                activeColor = colors.secondary,
-                testTag = "nav_route_mode_button",
-                onClick = onToggleRoutePickMode,
-            )
-            if (activeMapStyleJson != null) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    NavActionButton(
-                        icon = Icons.Filled.Add,
-                        label = "+",
-                        active = false,
-                        testTag = "nav_zoom_in_button",
-                        onClick = {
-                            zoomDeltaAmount = 1.0
-                            zoomDeltaSeq++
-                        },
-                    )
-                    NavActionButton(
-                        icon = Icons.Filled.Remove,
-                        label = "-",
-                        active = false,
-                        testTag = "nav_zoom_out_button",
-                        onClick = {
-                            zoomDeltaAmount = -1.0
-                            zoomDeltaSeq++
-                        },
-                    )
-                }
-            }
-            NavActionButton(
-                icon = Icons.Filled.FiberManualRecord,
-                label = if (navState.isRecordingTrack) "REC ON" else "REC",
-                active = navState.isRecordingTrack,
-                activeColor = colors.error,
-                testTag = "nav_record_track_button",
-                onClick = onToggleTrackRecording,
-            )
-            if (navState.trackPoints.size >= 2) {
-                NavActionButton(
-                    icon = Icons.Filled.Undo,
-                    label = if (navState.isBacktracking) "Backtrack*" else "Backtrack",
-                    active = navState.isBacktracking,
-                    activeColor = colors.primary,
-                    testTag = "nav_backtrack_button",
-                    onClick = onStartBacktrack,
-                )
-            }
-            if (userLat != null && userLon != null) {
-                NavActionButton(
-                    icon = Icons.Filled.AddLocationAlt,
-                    label = "+WP",
-                    active = false,
-                    testTag = "nav_drop_waypoint_button",
-                    onClick = {
-                        pendingSaveCategory = null
-                        pendingWaypointCoords = userLat to userLon
-                    },
-                )
-            }
-        }
-
-        // 4. Floating Tilt-Compensated Compass Ring Overlay (centered in compass-only fallback mode)
-        if (activeMapStyleJson == null) {
+        // 2. Centered Compass Dial in compass-only fallback mode
+        if (!showVectorMap) {
             CompassRingOverlay(
                 headingDeg = navState.telemetry.headingDeg,
                 trueNorth = navState.trueNorth,
@@ -587,298 +378,682 @@ fun NavScreen(
                 compact = false,
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .padding(bottom = 140.dp),
+                    .padding(bottom = 148.dp),
             )
         }
 
-        if (navState.isPickRoutePointsMode) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 74.dp, start = 16.dp, end = 16.dp)
-                    .clip(AegisShapes.Pill)
-                    .background(colors.surfaceContainerHigh.copy(alpha = 0.95f))
-                    .border(AegisShapes.BorderWidth, colors.secondary, AegisShapes.Pill)
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
-                    .testTag("nav_route_pick_banner"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+        // 3. Collision-Free Top HUD Row (Left Coordinates + Compass | Right Collapsible Tool Rail)
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            // Left HUD Column — flex-weighted so it NEVER collides with the right tool rail
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(Icons.Filled.AltRoute, contentDescription = null, tint = colors.secondary, modifier = Modifier.size(16.dp))
-                Text(
-                    text = if (navState.routeStart == null) {
-                        "Tap Start (A) on map"
-                    } else {
-                        "Tap Destination (B) on map"
-                    },
-                    style = type.log.copy(fontWeight = FontWeight.Bold),
-                    color = colors.secondary,
-                )
-                IconButton(
-                    onClick = onToggleRoutePickMode,
-                    modifier = Modifier.size(28.dp),
+                val formattedCoord = if (userLat != null && userLon != null) {
+                    GeoMath.formatCoordinate(userLat, userLon, navState.coordinateFormat)
+                } else {
+                    "NO GNSS FIX"
+                }
+
+                Row(
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(AegisShapes.Capsule)
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    colors.surfaceElevated.copy(alpha = 0.92f),
+                                    colors.surfaceBase.copy(alpha = 0.90f),
+                                ),
+                            ),
+                        )
+                        .border(AegisShapes.BorderWidth, colors.outlineHighlight, AegisShapes.Capsule)
+                        .clickable { onCycleCoordinateFormat() }
+                        .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp)
+                        .testTag("coord_format_switcher"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Icon(Icons.Filled.Close, contentDescription = "Cancel point selection", tint = colors.textSecondary, modifier = Modifier.size(16.dp))
+                    Text(
+                        text = navState.coordinateFormat.shortLabel,
+                        style = type.log.copy(fontWeight = FontWeight.Bold),
+                        color = colors.primary,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = formattedCoord,
+                        style = type.log,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    IconButton(
+                        onClick = { clipboard.setText(AnnotatedString(formattedCoord)) },
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ContentCopy,
+                            contentDescription = "Copy coordinates",
+                            tint = colors.primary,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
+                }
+
+                if (navState.telemetry.mode == TelemetryMode.PERMISSION_DENIED) {
+                    Row(
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 44.dp)
+                            .clip(AegisShapes.Capsule)
+                            .background(colors.errorTint.copy(alpha = 0.94f))
+                            .border(AegisShapes.BorderWidth, colors.error, AegisShapes.Capsule)
+                            .clickable {
+                                val hasFine = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (!hasFine) {
+                                    fineLocationPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                                } else {
+                                    val intent = Intent(
+                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        Uri.fromParts("package", context.packageName, null),
+                                    )
+                                    runCatching { context.startActivity(intent) }
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .testTag("nav_permission_fix"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(Icons.Filled.GpsOff, contentDescription = null, tint = colors.error, modifier = Modifier.size(15.dp))
+                        Text(
+                            text = "Location denied • Tap to grant",
+                            style = type.log.copy(fontWeight = FontWeight.Bold),
+                            color = colors.error,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                } else if (navState.pmTilesValidation is PmTilesValidation.Invalid) {
+                    val pillText = when {
+                        usableCachedCount > 0 -> "OSM Offline • $usableCachedCount area${if (usableCachedCount == 1) "" else "s"}"
+                        navState.isMapNetworkOnline -> "OSM Online • Tap to cache"
+                        else -> "Compass Grid • Cache tiles"
+                    }
+                    Row(
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 40.dp)
+                            .clip(AegisShapes.Capsule)
+                            .background(colors.surfaceContainerHigh.copy(alpha = 0.92f))
+                            .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.Capsule)
+                            .clickable {
+                                if (usableCachedCount > 0 || navState.isMapNetworkOnline) {
+                                    onOpenOfflineTiles()
+                                } else {
+                                    onOpenProvisioning()
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .testTag("nav_missing_tiles_pill"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(if (usableCachedCount > 0) colors.secondary else colors.primary),
+                        )
+                        Text(
+                            text = pillText,
+                            style = type.log.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (usableCachedCount > 0) colors.secondary else colors.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                if (navState.isPickRoutePointsMode) {
+                    Row(
+                        modifier = Modifier
+                            .clip(AegisShapes.Capsule)
+                            .background(colors.surfaceContainerHigh.copy(alpha = 0.96f))
+                            .border(AegisShapes.BorderWidth, colors.secondary, AegisShapes.Capsule)
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .testTag("nav_route_pick_banner"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(Icons.Filled.AltRoute, contentDescription = null, tint = colors.secondary, modifier = Modifier.size(15.dp))
+                        Text(
+                            text = if (navState.routeStart == null) "Tap Start (A)" else "Tap Dest (B)",
+                            style = type.log.copy(fontWeight = FontWeight.Bold),
+                            color = colors.secondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        IconButton(
+                            onClick = onToggleRoutePickMode,
+                            modifier = Modifier.size(26.dp),
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = "Cancel point selection", tint = colors.textSecondary, modifier = Modifier.size(15.dp))
+                        }
+                    }
+                }
+
+                if (activeMapStyleJson != null) {
+                    CompassRingOverlay(
+                        headingDeg = navState.telemetry.headingDeg,
+                        trueNorth = navState.trueNorth,
+                        declinationDeg = navState.compassDeclinationDeg,
+                        declinationUnknown = navState.compassDeclinationUnknown,
+                        calibrationNeeded = navState.telemetry.compassCalNeeded,
+                        targetBearingDeg = targetMetrics?.second,
+                        onToggleTrueMagnetic = onToggleTrueMagnetic,
+                        compact = true,
+                        rotateMapWithHeading = navState.rotateMapWithHeading,
+                        onToggleMapHeadingUp = onToggleMapHeadingUp,
+                    )
+
+                    if (navState.pmTilesValidation is PmTilesValidation.Invalid) {
+                        Box(
+                            modifier = Modifier
+                                .clip(AegisShapes.Capsule)
+                                .background(colors.surfaceBase.copy(alpha = 0.78f))
+                                .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.Capsule)
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                .testTag("osm_attribution_badge"),
+                        ) {
+                            Text(
+                                text = OsmTileHttpConfig.OSM_ATTRIBUTION,
+                                style = type.log,
+                                color = colors.textSecondary,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Right HUD Column — Collapsible Tactical Tool Rail
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                NavActionButton(
+                    icon = Icons.Filled.MyLocation,
+                    label = if (navState.followUserLocation) "Follow" else "Center",
+                    active = navState.followUserLocation,
+                    activeColor = colors.secondary,
+                    testTag = "nav_recenter_button",
+                    onClick = {
+                        onSetFollowUserLocation(true)
+                        recenterTrigger++
+                    },
+                )
+
+                // Collapsible Map Tools Drawer Toggle
+                Row(
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 56.dp, minHeight = 48.dp)
+                        .clip(if (toolsExpanded) AegisShapes.MorphedActive else AegisShapes.Capsule)
+                        .background(
+                            if (toolsExpanded) colors.primaryTint
+                            else colors.surfaceElevated.copy(alpha = 0.92f),
+                        )
+                        .border(
+                            AegisShapes.BorderWidth,
+                            if (toolsExpanded || hasActiveTools) colors.primary else colors.outlineHighlight,
+                            if (toolsExpanded) AegisShapes.MorphedActive else AegisShapes.Capsule,
+                        )
+                        .clickable { toolsExpanded = !toolsExpanded }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .testTag("nav_tools_toggle"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = if (toolsExpanded) Icons.Filled.Close else Icons.Filled.Tune,
+                        contentDescription = if (toolsExpanded) "Close map tools" else "Open map tools",
+                        tint = if (toolsExpanded || hasActiveTools) colors.primary else colors.textPrimary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = if (toolsExpanded) "Hide" else "Tools",
+                        style = type.log.copy(fontWeight = FontWeight.Bold),
+                        color = if (toolsExpanded || hasActiveTools) colors.primary else colors.textPrimary,
+                    )
+                    if (hasActiveTools && !toolsExpanded) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(if (navState.isRecordingTrack) colors.error else colors.secondary),
+                        )
+                    }
+                }
+
+                if (navState.isRecordingTrack && !toolsExpanded) {
+                    Row(
+                        modifier = Modifier
+                            .clip(AegisShapes.Capsule)
+                            .background(colors.errorTint.copy(alpha = 0.94f))
+                            .border(AegisShapes.BorderWidth, colors.error, AegisShapes.Capsule)
+                            .clickable(onClick = onToggleTrackRecording)
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(Icons.Filled.FiberManualRecord, contentDescription = null, tint = colors.error, modifier = Modifier.size(12.dp))
+                        Text("REC", style = type.log.copy(fontWeight = FontWeight.Bold), color = colors.error)
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = toolsExpanded,
+                    enter = if (reducedMotion) fadeIn() else expandVertically(AegisMotion.spatialSpring(false)) + fadeIn(),
+                    exit = if (reducedMotion) fadeOut() else shrinkVertically(AegisMotion.snappySpring(false)) + fadeOut(),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .clip(AegisShapes.BentoTile)
+                            .background(colors.surfaceElevated.copy(alpha = 0.95f))
+                            .border(AegisShapes.BorderWidth, colors.outlineHighlight, AegisShapes.BentoTile)
+                            .padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalAlignment = Alignment.End,
+                    ) {
+                        NavActionButton(
+                            icon = Icons.Filled.Download,
+                            label = when {
+                                downloadingTilesCount > 0 -> "Caching…"
+                                usableCachedCount > 0 -> "Tiles ($usableCachedCount)"
+                                else -> "Tiles"
+                            },
+                            active = downloadingTilesCount > 0,
+                            activeColor = colors.primary,
+                            testTag = "nav_offline_tiles_button",
+                            onClick = onOpenOfflineTiles,
+                        )
+                        NavActionButton(
+                            icon = Icons.Filled.AltRoute,
+                            label = if (navState.isPickRoutePointsMode) "Tap A→B" else "Walk A→B",
+                            active = navState.isPickRoutePointsMode || navState.walkingRoute != null,
+                            activeColor = colors.secondary,
+                            testTag = "nav_route_mode_button",
+                            onClick = onToggleRoutePickMode,
+                        )
+                        if (activeMapStyleJson != null) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                NavActionButton(
+                                    icon = Icons.Filled.Add,
+                                    label = "+",
+                                    active = false,
+                                    testTag = "nav_zoom_in_button",
+                                    onClick = {
+                                        zoomDeltaAmount = 1.0
+                                        zoomDeltaSeq++
+                                    },
+                                )
+                                NavActionButton(
+                                    icon = Icons.Filled.Remove,
+                                    label = "-",
+                                    active = false,
+                                    testTag = "nav_zoom_out_button",
+                                    onClick = {
+                                        zoomDeltaAmount = -1.0
+                                        zoomDeltaSeq++
+                                    },
+                                )
+                            }
+                        }
+                        NavActionButton(
+                            icon = Icons.Filled.FiberManualRecord,
+                            label = if (navState.isRecordingTrack) "REC ON" else "REC",
+                            active = navState.isRecordingTrack,
+                            activeColor = colors.error,
+                            testTag = "nav_record_track_button",
+                            onClick = onToggleTrackRecording,
+                        )
+                        if (navState.trackPoints.size >= 2) {
+                            NavActionButton(
+                                icon = Icons.Filled.Undo,
+                                label = if (navState.isBacktracking) "Backtrack*" else "Backtrack",
+                                active = navState.isBacktracking,
+                                activeColor = colors.primary,
+                                testTag = "nav_backtrack_button",
+                                onClick = onStartBacktrack,
+                            )
+                        }
+                        if (userLat != null && userLon != null) {
+                            NavActionButton(
+                                icon = Icons.Filled.AddLocationAlt,
+                                label = "+WP",
+                                active = false,
+                                testTag = "nav_drop_waypoint_button",
+                                onClick = {
+                                    pendingSaveCategory = null
+                                    pendingWaypointCoords = userLat to userLon
+                                },
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        // 5. Active Navigation HUD (when navigating or displaying OSM A* walking route)
+        // 4. Stacked Bottom Region: Active Navigation HUD + POI & Waypoints Sheet (Zero Dock Overlap)
         val hasRouteOverlayState = navState.activeTarget != null ||
             navState.walkingRoute != null ||
             navState.isCalculatingRoute ||
             !navState.routeStatusMessage.isNullOrBlank() ||
             navState.routeStart != null
-        if (hasRouteOverlayState) {
-            ActiveNavigationHud(
-                target = navState.activeTarget,
-                distanceAndBearing = targetMetrics,
-                deviceHeadingDeg = navState.telemetry.headingDeg,
-                walkingSpeedMps = navState.walkingSpeedMps,
-                walkingRoute = navState.walkingRoute,
-                routeStart = navState.routeStart,
-                routeEnd = navState.routeEnd,
-                isCalculatingRoute = navState.isCalculatingRoute,
-                routeStatusMessage = navState.routeStatusMessage,
-                onStop = {
-                    onClearWalkingRoute()
-                    onStopNavigation()
-                },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(horizontal = 12.dp)
-                    .padding(bottom = if (sheetExpanded) 356.dp else 210.dp),
-            )
-        }
 
-        // 6. Offline POI & Waypoints Bottom Sheet
+        val animatedListHeight by animateDpAsState(
+            targetValue = if (sheetExpanded) 232.dp else 88.dp,
+            animationSpec = AegisMotion.spatialSpring(reducedMotion),
+            label = "nav_poi_list_height",
+        )
+
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(bottom = if (dockVisible) 88.dp else 8.dp)
-                .clip(AegisShapes.BentoTile)
-                .background(colors.surfaceContainerLow.copy(alpha = 0.96f))
-                .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.BentoTile)
-                .padding(12.dp)
-                .testTag("nav_poi_bottom_sheet"),
+                .navigationBarsPadding()
+                .padding(bottom = if (dockVisible) FloatingDockReservedHeight else 10.dp)
+                .padding(horizontal = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(
+            if (hasRouteOverlayState) {
+                ActiveNavigationHud(
+                    target = navState.activeTarget,
+                    distanceAndBearing = targetMetrics,
+                    deviceHeadingDeg = navState.telemetry.headingDeg,
+                    walkingSpeedMps = navState.walkingSpeedMps,
+                    useImperialUnits = useImperialUnits,
+                    walkingRoute = navState.walkingRoute,
+                    routeStart = navState.routeStart,
+                    routeEnd = navState.routeEnd,
+                    isCalculatingRoute = navState.isCalculatingRoute,
+                    routeStatusMessage = navState.routeStatusMessage,
+                    onStop = {
+                        onClearWalkingRoute()
+                        onStopNavigation()
+                    },
+                )
+            }
+
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { sheetExpanded = !sheetExpanded },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .clip(AegisShapes.CardHero)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                colors.surfaceElevated.copy(alpha = 0.96f),
+                                colors.surfaceContainerLow.copy(alpha = 0.98f),
+                            ),
+                        ),
+                    )
+                    .border(AegisShapes.BorderWidth, colors.outlineHighlight, AegisShapes.CardHero)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .testTag("nav_poi_bottom_sheet"),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row(
+                // Drag Handle Bar
+                Box(
                     modifier = Modifier
-                        .weight(1f)
-                        .defaultMinSize(minHeight = 48.dp)
-                        .clip(AegisShapes.Pill)
-                        .background(colors.surfaceBase)
-                        .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.Pill)
-                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                        .fillMaxWidth()
+                        .clickable { sheetExpanded = !sheetExpanded },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(38.dp)
+                            .height(4.dp)
+                            .clip(AegisShapes.Capsule)
+                            .background(colors.outlineHighlight),
+                    )
+                }
+
+                // Search Row + Expand Toggle
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(Icons.Filled.Search, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(18.dp))
-                    Box(modifier = Modifier.weight(1f)) {
-                        if (navState.searchQuery.isEmpty()) {
-                            Text("Search offline POI / Waypoints", style = type.label, color = colors.textSecondary)
-                        }
-                        BasicTextField(
-                            value = navState.searchQuery,
-                            onValueChange = onSearchQueryChanged,
-                            textStyle = type.label.copy(color = colors.textPrimary),
-                            cursorBrush = SolidColor(colors.primary),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("nav_poi_search_input"),
-                        )
-                    }
-                }
-                IconButton(
-                    onClick = { sheetExpanded = !sheetExpanded },
-                    modifier = Modifier.size(48.dp),
-                ) {
-                    Icon(
-                        imageVector = if (sheetExpanded) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess,
-                        contentDescription = if (sheetExpanded) "Collapse POI sheet" else "Expand POI sheet",
-                        tint = colors.primary,
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                NAV_CATEGORIES.forEach { (key, label) ->
-                    val selected = navState.selectedCategory == key
-                    Box(
+                    Row(
                         modifier = Modifier
+                            .weight(1f)
                             .defaultMinSize(minHeight = 48.dp)
-                            .clip(if (selected) AegisShapes.MorphedActive else AegisShapes.Pill)
-                            .background(if (selected) colors.primaryTint else colors.surfaceContainerHigh)
-                            .border(
-                                AegisShapes.BorderWidth,
-                                if (selected) colors.primary else colors.outlineSubtle,
-                                if (selected) AegisShapes.MorphedActive else AegisShapes.Pill,
-                            )
-                            .clickable { onSelectCategory(key) }
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                            .testTag("nav_cat_${key ?: "all"}"),
-                        contentAlignment = Alignment.Center,
+                            .clip(AegisShapes.Capsule)
+                            .background(colors.surfaceBase)
+                            .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.Capsule)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(
-                            text = label,
-                            style = type.log.copy(fontWeight = FontWeight.Bold),
-                            color = if (selected) colors.primary else colors.textPrimary,
-                        )
-                    }
-                }
-            }
-
-            val listHeight = if (sheetExpanded) 220.dp else 88.dp
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(listHeight),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                if (navState.selectedCategory == "waypoints") {
-                    item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            TextButton(
-                                onClick = { exportGpxLauncher.launch("aegis0_waypoints_track.gpx") },
-                                modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("nav_export_gpx"),
-                            ) {
-                                Text("Export GPX", style = type.log.copy(fontWeight = FontWeight.Bold), color = colors.primary)
+                        Icon(Icons.Filled.Search, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(18.dp))
+                        Box(modifier = Modifier.weight(1f)) {
+                            if (navState.searchQuery.isEmpty()) {
+                                Text(
+                                    text = "Search offline POI / Waypoints",
+                                    style = type.label,
+                                    color = colors.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
-                            TextButton(
-                                onClick = { importGpxLauncher.launch(arrayOf("application/gpx+xml", "application/xml", "text/xml", "*/*")) },
-                                modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("nav_import_gpx"),
-                            ) {
-                                Text("Import GPX", style = type.log.copy(fontWeight = FontWeight.Bold), color = colors.secondary)
-                            }
-                        }
-                        gpxNotice?.let { msg ->
-                            Text(msg, style = type.log, color = colors.secondary)
-                        }
-                    }
-                    if (navState.waypoints.isEmpty()) {
-                        item {
-                            Text(
-                                "Long-press map or tap +WP to drop an encrypted waypoint.",
-                                style = type.label,
-                                color = colors.textSecondary,
-                            )
-                        }
-                    } else {
-                        val filteredWps = navState.waypoints.filter {
-                            navState.searchQuery.isBlank() ||
-                                it.name.contains(navState.searchQuery, ignoreCase = true)
-                        }
-                        items(filteredWps, key = { "wp_${it.id}" }) { wp ->
-                            val metrics = if (userLat != null && userLon != null) {
-                                GeoMath.geodesicDistanceAndBearing(userLat, userLon, wp.lat, wp.lon)
-                            } else {
-                                null
-                            }
-                            PoiResultRow(
-                                name = wp.name,
-                                subtitle = metrics?.let {
-                                    "${formatDist(it.first)} • ${it.second.toInt()}° ${GeoMath.cardinalDirection(it.second)}"
-                                } ?: GeoMath.formatDecimalDegrees(wp.lat, wp.lon),
-                                onNavigate = {
-                                    onNavigateToTarget(ActiveNavigationTarget(wp.name, wp.lat, wp.lon))
-                                },
-                            )
-                        }
-                    }
-                } else {
-                    val filteredPois = navState.nearbyPois.filter {
-                        navState.searchQuery.isBlank() ||
-                            it.name.contains(navState.searchQuery, ignoreCase = true) ||
-                            it.category.contains(navState.searchQuery, ignoreCase = true)
-                    }
-                    if (navState.isLoadingPois && filteredPois.isEmpty()) {
-                        item {
-                            Row(
+                            BasicTextField(
+                                value = navState.searchQuery,
+                                onValueChange = onSearchQueryChanged,
+                                singleLine = true,
+                                textStyle = type.label.copy(color = colors.textPrimary),
+                                cursorBrush = SolidColor(colors.primary),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    color = colors.primary,
-                                    strokeWidth = 2.dp,
+                                    .testTag("nav_poi_search_input"),
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = { sheetExpanded = !sheetExpanded },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(colors.surfaceContainerHigh)
+                            .border(AegisShapes.BorderWidth, colors.outlineSubtle, CircleShape),
+                    ) {
+                        Icon(
+                            imageVector = if (sheetExpanded) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess,
+                            contentDescription = if (sheetExpanded) "Collapse POI sheet" else "Expand POI sheet",
+                            tint = colors.primary,
+                        )
+                    }
+                }
+
+                // Category Chips Row
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    NAV_CATEGORIES.forEach { (key, label) ->
+                        val selected = navState.selectedCategory == key
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 40.dp)
+                                .clip(if (selected) AegisShapes.MorphedActive else AegisShapes.Capsule)
+                                .background(if (selected) colors.primaryTint else colors.surfaceContainerHigh)
+                                .border(
+                                    AegisShapes.BorderWidth,
+                                    if (selected) colors.primary else colors.outlineSubtle,
+                                    if (selected) AegisShapes.MorphedActive else AegisShapes.Capsule,
                                 )
+                                .clickable { onSelectCategory(key) }
+                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                                .testTag("nav_cat_${key ?: "all"}"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = label,
+                                style = type.log.copy(fontWeight = FontWeight.Bold),
+                                color = if (selected) colors.primary else colors.textPrimary,
+                            )
+                        }
+                    }
+                }
+
+                // Results List
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(animatedListHeight),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (navState.selectedCategory == "waypoints") {
+                        item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                TextButton(
+                                    onClick = { exportGpxLauncher.launch("aegis0_waypoints_track.gpx") },
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("nav_export_gpx"),
+                                ) {
+                                    Text("Export GPX", style = type.log.copy(fontWeight = FontWeight.Bold), color = colors.primary)
+                                }
+                                TextButton(
+                                    onClick = { importGpxLauncher.launch(arrayOf("application/gpx+xml", "application/xml", "text/xml", "*/*")) },
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("nav_import_gpx"),
+                                ) {
+                                    Text("Import GPX", style = type.log.copy(fontWeight = FontWeight.Bold), color = colors.secondary)
+                                }
+                            }
+                            gpxNotice?.let { msg ->
+                                Text(msg, style = type.log, color = colors.secondary)
+                            }
+                        }
+                        if (navState.waypoints.isEmpty()) {
+                            item {
                                 Text(
-                                    text = "Loading nearby offline POIs…",
+                                    text = "Long-press map or open Tools → +WP to drop an encrypted waypoint.",
                                     style = type.label,
                                     color = colors.textSecondary,
+                                )
+                            }
+                        } else {
+                            val filteredWps = navState.waypoints.filter {
+                                navState.searchQuery.isBlank() ||
+                                    it.name.contains(navState.searchQuery, ignoreCase = true)
+                            }
+                            items(filteredWps, key = { "wp_${it.id}" }) { wp ->
+                                val metrics = if (userLat != null && userLon != null) {
+                                    GeoMath.geodesicDistanceAndBearing(userLat, userLon, wp.lat, wp.lon)
+                                } else {
+                                    null
+                                }
+                                PoiResultRow(
+                                    name = wp.name,
+                                    subtitle = metrics?.let {
+                                        "${AegisUnitFormat.distance(it.first, useImperialUnits)} • ${it.second.toInt()}° ${GeoMath.cardinalDirection(it.second)}"
+                                    } ?: GeoMath.formatDecimalDegrees(wp.lat, wp.lon),
+                                    onNavigate = {
+                                        onNavigateToTarget(ActiveNavigationTarget(wp.name, wp.lat, wp.lon))
+                                    },
                                 )
                             }
                         }
-                    } else if (filteredPois.isEmpty()) {
-                        item {
-                            val emptyMsg = when {
-                                userLat == null || userLon == null ->
-                                    "Waiting for GNSS fix to locate nearby POIs…"
-                                navState.searchQuery.isNotBlank() ->
-                                    "No matching POIs for \"${navState.searchQuery}\"."
-                                else ->
-                                    navState.poiErrorMessage
-                                        ?: "No POIs within 50 km. Tap + Add POI or push intel/aegis_intel.db."
+                    } else {
+                        val filteredPois = navState.nearbyPois.filter {
+                            navState.searchQuery.isBlank() ||
+                                it.name.contains(navState.searchQuery, ignoreCase = true) ||
+                                it.category.contains(navState.searchQuery, ignoreCase = true)
+                        }
+                        if (navState.isLoadingPois && filteredPois.isEmpty()) {
+                            item {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        color = colors.primary,
+                                        strokeWidth = 2.dp,
+                                    )
+                                    Text(
+                                        text = "Loading nearby offline POIs…",
+                                        style = type.label,
+                                        color = colors.textSecondary,
+                                    )
+                                }
                             }
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(
-                                    text = emptyMsg,
-                                    style = type.label,
-                                    color = colors.textSecondary,
-                                )
-                                if (userLat != null && userLon != null) {
-                                    TextButton(
-                                        onClick = {
-                                            pendingSaveCategory = navState.selectedCategory ?: "water"
-                                            pendingWaypointCoords = userLat to userLon
-                                        },
-                                        modifier = Modifier
-                                            .defaultMinSize(minHeight = 48.dp)
-                                            .testTag("nav_add_poi_button"),
-                                    ) {
-                                        Text(
-                                            "+ Add Offline POI Here",
-                                            style = type.log.copy(fontWeight = FontWeight.Bold),
-                                            color = colors.primary,
-                                        )
+                        } else if (filteredPois.isEmpty()) {
+                            item {
+                                val emptyMsg = when {
+                                    userLat == null || userLon == null ->
+                                        "Waiting for GNSS fix to locate nearby POIs…"
+                                    navState.searchQuery.isNotBlank() ->
+                                        "No matching POIs for \"${navState.searchQuery}\"."
+                                    else ->
+                                        navState.poiErrorMessage
+                                            ?: "No POIs within 50 km. Tap + Add POI or push intel/aegis_intel.db."
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = emptyMsg,
+                                        style = type.label,
+                                        color = colors.textSecondary,
+                                    )
+                                    if (userLat != null && userLon != null) {
+                                        TextButton(
+                                            onClick = {
+                                                pendingSaveCategory = navState.selectedCategory ?: "water"
+                                                pendingWaypointCoords = userLat to userLon
+                                            },
+                                            modifier = Modifier
+                                                .defaultMinSize(minHeight = 48.dp)
+                                                .testTag("nav_add_poi_button"),
+                                        ) {
+                                            Text(
+                                                "+ Add Offline POI Here",
+                                                style = type.log.copy(fontWeight = FontWeight.Bold),
+                                                color = colors.primary,
+                                            )
+                                        }
                                     }
                                 }
                             }
-                        }
-                    } else {
-                        items(filteredPois, key = { "poi_${it.id}" }) { poi ->
-                            val catPrefix = if (navState.selectedCategory == null) {
-                                "${formatPoiCategory(poi.category)} • "
-                            } else {
-                                ""
+                        } else {
+                            items(filteredPois, key = { "poi_${it.id}" }) { poi ->
+                                val catPrefix = if (navState.selectedCategory == null) {
+                                    "${formatPoiCategory(poi.category)} • "
+                                } else {
+                                    ""
+                                }
+                                PoiResultRow(
+                                    name = poi.name,
+                                    subtitle = "$catPrefix${AegisUnitFormat.distance(poi.distanceMeters, useImperialUnits)} • ${poi.bearingDeg.toInt()}° ${poi.cardinal}",
+                                    onNavigate = {
+                                        onNavigateToTarget(ActiveNavigationTarget(poi.name, poi.lat, poi.lon))
+                                    },
+                                )
                             }
-                            PoiResultRow(
-                                name = poi.name,
-                                subtitle = "$catPrefix${formatDist(poi.distanceMeters)} • ${poi.bearingDeg.toInt()}° ${poi.cardinal}",
-                                onNavigate = {
-                                    onNavigateToTarget(ActiveNavigationTarget(poi.name, poi.lat, poi.lon))
-                                },
-                            )
                         }
                     }
                 }
@@ -939,21 +1114,33 @@ private fun PoiResultRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(name, style = type.body.copy(fontWeight = FontWeight.Bold), color = colors.textPrimary)
-            Text(subtitle, style = type.log, color = colors.secondary)
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = name,
+                style = type.body.copy(fontWeight = FontWeight.Bold),
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                style = type.log,
+                color = colors.secondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
         Row(
             modifier = Modifier
-                .defaultMinSize(minHeight = 48.dp)
-                .clip(AegisShapes.Pill)
+                .defaultMinSize(minHeight = 44.dp)
+                .clip(AegisShapes.Capsule)
                 .background(colors.primary)
                 .clickable(onClick = onNavigate)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Icon(Icons.Filled.Navigation, contentDescription = "Navigate", tint = colors.onPrimary, modifier = Modifier.size(16.dp))
+            Icon(Icons.Filled.Navigation, contentDescription = "Navigate", tint = colors.onPrimary, modifier = Modifier.size(15.dp))
             Text("Nav", style = type.log.copy(fontWeight = FontWeight.Bold), color = colors.onPrimary)
         }
     }
@@ -965,6 +1152,7 @@ private fun ActiveNavigationHud(
     distanceAndBearing: Pair<Double, Double>?,
     deviceHeadingDeg: Double?,
     walkingSpeedMps: Float,
+    useImperialUnits: Boolean,
     walkingRoute: WalkingRoute? = null,
     routeStart: RouteCoord? = null,
     routeEnd: RouteCoord? = null,
@@ -987,41 +1175,59 @@ private fun ActiveNavigationHud(
         modifier = modifier
             .fillMaxWidth()
             .clip(AegisShapes.BentoTile)
-            .background(colors.surfaceContainerHigh)
-            .border(AegisShapes.BorderWidth, colors.primary, AegisShapes.BentoTile)
+            .background(
+                Brush.horizontalGradient(
+                    listOf(
+                        colors.surfaceElevated.copy(alpha = 0.96f),
+                        colors.surfaceContainerHigh.copy(alpha = 0.96f),
+                    ),
+                ),
+            )
+            .border(1.2.dp, if (walkingRoute != null) colors.secondary else colors.primary, AegisShapes.BentoTile)
             .padding(12.dp)
             .testTag("active_navigation_hud"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Canvas(modifier = Modifier.size(44.dp)) {
-            rotate(degrees = relAngle, pivot = center) {
-                val arrow = Path().apply {
-                    moveTo(center.x, 4.dp.toPx())
-                    lineTo(center.x + 12.dp.toPx(), size.height - 6.dp.toPx())
-                    lineTo(center.x, size.height - 14.dp.toPx())
-                    lineTo(center.x - 12.dp.toPx(), size.height - 6.dp.toPx())
-                    close()
+        Box(
+            modifier = Modifier
+                .size(46.dp)
+                .clip(CircleShape)
+                .background(colors.primaryTint)
+                .border(AegisShapes.BorderWidth, colors.primary.copy(alpha = 0.5f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(modifier = Modifier.size(34.dp)) {
+                rotate(degrees = relAngle, pivot = center) {
+                    val arrow = Path().apply {
+                        moveTo(center.x, 3.dp.toPx())
+                        lineTo(center.x + 10.dp.toPx(), size.height - 5.dp.toPx())
+                        lineTo(center.x, size.height - 11.dp.toPx())
+                        lineTo(center.x - 10.dp.toPx(), size.height - 5.dp.toPx())
+                        close()
+                    }
+                    drawPath(arrow, color = colors.primary)
                 }
-                drawPath(arrow, color = colors.primary)
             }
         }
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             val headerTitle = when {
-                target?.isBacktrack == true -> "BACKTRACK: ${target.label}"
+                target?.isBacktrack == true -> "BACKTRACK • ${target.label}"
                 walkingRoute != null -> {
-                    val modeTag = if (walkingRoute.usedOfflineCache) "OFFLINE OSM WALK" else "OSM WALK"
+                    val modeTag = if (walkingRoute.usedOfflineCache) "OFFLINE WALK" else "OSM WALK"
                     val destName = target?.label ?: routeEnd?.label ?: "Point B"
-                    "$modeTag: ${routeStart?.label ?: "A"} → $destName"
+                    "$modeTag • ${routeStart?.label ?: "A"} → $destName"
                 }
-                target != null -> "NAV: ${target.label}"
-                routeStart != null -> "ROUTE START SET (${routeStart.label ?: "Point A"})"
+                target != null -> "NAV • ${target.label}"
+                routeStart != null -> "ROUTE START (${routeStart.label ?: "Point A"})"
                 else -> "WALKING ROUTE"
             }
             Text(
                 text = headerTitle,
-                style = type.label.copy(fontWeight = FontWeight.Bold),
+                style = type.log.copy(fontWeight = FontWeight.Bold),
                 color = if (walkingRoute != null) colors.secondary else colors.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
 
             if (isCalculatingRoute) {
@@ -1034,7 +1240,7 @@ private fun ActiveNavigationHud(
                 val mins = (walkingRoute.estimatedDurationSeconds / 60L).toInt().coerceAtLeast(1)
                 val bearingPart = targetBearing?.let { " • ${it.toInt()}° ${GeoMath.cardinalDirection(it)}" }.orEmpty()
                 Text(
-                    text = "${formatDist(walkingRoute.distanceMeters)} • Walk ~${mins}m$bearingPart",
+                    text = "${AegisUnitFormat.distance(walkingRoute.distanceMeters, useImperialUnits)} • ~${mins}m$bearingPart",
                     style = type.telemetryMedium,
                     color = colors.textPrimary,
                 )
@@ -1043,18 +1249,20 @@ private fun ActiveNavigationHud(
                         text = "Via ${walkingRoute.streetNames.take(3).joinToString(" → ")}",
                         style = type.log,
                         color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             } else if (target != null) {
                 val etaStr = if (distM != null && walkingSpeedMps > 0.1f) {
                     val mins = ((distM / walkingSpeedMps) / 60.0).toInt().coerceAtLeast(1)
-                    " • ETA ~${mins}m"
+                    " • ~${mins}m"
                 } else {
                     ""
                 }
                 Text(
                     text = if (distM != null && targetBearing != null) {
-                        "${formatDist(distM)} @ ${targetBearing.toInt()}° ${GeoMath.cardinalDirection(targetBearing)}$etaStr"
+                        "${AegisUnitFormat.distance(distM, useImperialUnits)} @ ${targetBearing.toInt()}° ${GeoMath.cardinalDirection(targetBearing)}$etaStr"
                     } else {
                         "Waiting for GNSS fix…"
                     },
@@ -1078,7 +1286,14 @@ private fun ActiveNavigationHud(
                 )
             }
         }
-        IconButton(onClick = onStop, modifier = Modifier.size(48.dp).testTag("stop_navigation_button")) {
+        IconButton(
+            onClick = onStop,
+            modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(colors.errorTint)
+                .testTag("stop_navigation_button"),
+        ) {
             Icon(Icons.Filled.Close, contentDescription = "Stop navigation", tint = colors.error)
         }
     }
@@ -1086,10 +1301,10 @@ private fun ActiveNavigationHud(
 
 @Composable
 private fun NavActionButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     label: String,
     active: Boolean,
-    activeColor: androidx.compose.ui.graphics.Color = AegisTheme.colors.primary,
+    activeColor: Color = AegisTheme.colors.primary,
     testTag: String,
     onClick: () -> Unit,
 ) {
@@ -1098,19 +1313,19 @@ private fun NavActionButton(
 
     Row(
         modifier = Modifier
-            .defaultMinSize(minWidth = 56.dp, minHeight = 48.dp)
-            .clip(if (active) AegisShapes.MorphedActive else AegisShapes.Pill)
-            .background(if (active) activeColor else colors.surfaceBase.copy(alpha = 0.85f))
+            .defaultMinSize(minWidth = 52.dp, minHeight = 46.dp)
+            .clip(if (active) AegisShapes.MorphedActive else AegisShapes.Capsule)
+            .background(if (active) activeColor else colors.surfaceElevated.copy(alpha = 0.92f))
             .border(
                 AegisShapes.BorderWidth,
-                if (active) activeColor else colors.outlineSubtle,
-                if (active) AegisShapes.MorphedActive else AegisShapes.Pill,
+                if (active) activeColor else colors.outlineHighlight,
+                if (active) AegisShapes.MorphedActive else AegisShapes.Capsule,
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .padding(horizontal = 11.dp, vertical = 8.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Icon(
             imageVector = icon,
@@ -1122,6 +1337,7 @@ private fun NavActionButton(
             text = label,
             style = type.log.copy(fontWeight = FontWeight.Bold),
             color = if (active) colors.onPrimary else colors.textPrimary,
+            maxLines = 1,
         )
     }
 }
@@ -1151,17 +1367,26 @@ private fun CompassGridFallbackCanvas(
         val step = 48.dp.toPx()
         var x = 0f
         while (x < size.width) {
-            drawLine(colors.outlineSubtle.copy(alpha = 0.4f), Offset(x, 0f), Offset(x, size.height), 1f)
+            drawLine(colors.outlineSubtle.copy(alpha = 0.35f), Offset(x, 0f), Offset(x, size.height), 1f)
             x += step
         }
         var y = 0f
         while (y < size.height) {
-            drawLine(colors.outlineSubtle.copy(alpha = 0.4f), Offset(0f, y), Offset(size.width, y), 1f)
+            drawLine(colors.outlineSubtle.copy(alpha = 0.35f), Offset(0f, y), Offset(size.width, y), 1f)
             y += step
         }
 
         val cx = size.width / 2f
         val cy = size.height / 2f
+        listOf(0.28f, 0.52f, 0.78f).forEach { factor ->
+            drawCircle(
+                color = colors.primary.copy(alpha = 0.06f),
+                radius = size.minDimension * factor * 0.5f,
+                center = Offset(cx, cy),
+                style = Stroke(width = 1.dp.toPx()),
+            )
+        }
+
         val anchorLat = userLat ?: routeStart?.lat ?: activeTarget?.lat
         val anchorLon = userLon ?: routeStart?.lon ?: activeTarget?.lon
         if (anchorLat != null && anchorLon != null) {
@@ -1211,7 +1436,8 @@ private fun CompassGridFallbackCanvas(
                 drawCircle(colors.primary, radius = 6.dp.toPx(), center = Offset(cx + dx, cy + dy))
             }
             if (userLat != null && userLon != null) {
-                drawCircle(colors.secondary, radius = 9.dp.toPx(), center = Offset(cx, cy))
+                drawCircle(colors.secondary.copy(alpha = 0.25f), radius = 16.dp.toPx(), center = Offset(cx, cy))
+                drawCircle(colors.secondary, radius = 8.dp.toPx(), center = Offset(cx, cy))
             }
         }
     }
@@ -1259,12 +1485,12 @@ private fun DropWaypointDialog(
                         Box(
                             modifier = Modifier
                                 .defaultMinSize(minHeight = 40.dp)
-                                .clip(AegisShapes.Pill)
+                                .clip(AegisShapes.Capsule)
                                 .background(if (active) colors.primaryTint else colors.surfaceContainerHigh)
                                 .border(
                                     AegisShapes.BorderWidth,
                                     if (active) colors.primary else colors.outlineSubtle,
-                                    AegisShapes.Pill,
+                                    AegisShapes.Capsule,
                                 )
                                 .clickable { selectedCategory = catKey }
                                 .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -1336,14 +1562,6 @@ private fun formatPoiCategory(category: String): String = when (category.lowerca
     "ham_repeater" -> "HAM RPT"
     "pharmacy" -> "PHARMACY"
     else -> category.uppercase()
-}
-
-private fun formatDist(meters: Double): String {
-    return if (meters >= 1000.0) {
-        String.format(Locale.US, "%.1f km", meters / 1000.0)
-    } else {
-        "${meters.toInt()} m"
-    }
 }
 
 @Preview(name = "Nav - Compass-only Grid + Active Nav", showBackground = true)

@@ -281,8 +281,8 @@ class AegisCommandViewModel @JvmOverloads constructor(
 
     init {
         observeEngineState()
-        refreshSystemReadings()
-        refreshProvisioningAssets()
+        runCatching { refreshSystemReadings() }
+        runCatching { refreshProvisioningAssets() }
         observeModelDownload()
         observeOfflineTileManager()
         observeOsmGraphStats()
@@ -290,21 +290,21 @@ class AegisCommandViewModel @JvmOverloads constructor(
             runCatching { offlineMapRepo?.ensureStarterPoisSeeded() }
             runCatching { osmGraphRepo?.refreshStats() }
         }
-        refreshNavMapPack()
+        runCatching { refreshNavMapPack() }
         observeCompassHal()
         observeGnssHal(_uiState.value.powerProfile)
         observeBaroHal()
         observeWaypointsAndTrack()
         observeMeshAndSos()
         observePhase5Telemetry()
-        checkInTimerManager.restoreIfPersisted()
-        restorePersistedSosIfActive()
-        if (!prefs.isRfSilent()) {
+        runCatching { checkInTimerManager.restoreIfPersisted() }
+        runCatching { restorePersistedSosIfActive() }
+        if (!prefs.isRfSilent() && hasBleMeshPermissions(application)) {
             runCatching { MeshForegroundService.syncWithRfState(application) }
             runCatching { nearbySosManager?.ensureSubscriptionsActive() }
         }
-        registerAmbientLightIfAvailable()
-        autoInitializeModelIfReady()
+        runCatching { registerAmbientLightIfAvailable() }
+        runCatching { autoInitializeModelIfReady() }
     }
 
     private fun restorePersistedSosIfActive() {
@@ -341,6 +341,7 @@ class AegisCommandViewModel @JvmOverloads constructor(
             hasLockPinConfigured = hasPin,
             isLockedWithPin = hasPin,
             isDuressMode = prefs.isDuressVaultActive(),
+            useImperialUnits = prefs.isImperialUnits(),
         )
     }
 
@@ -557,7 +558,8 @@ class AegisCommandViewModel @JvmOverloads constructor(
     private fun observeOfflineTileManager() {
         val mgr = offlineTileManager ?: return
         runCatching { mgr.ensureNetworkObserver() }
-        runCatching { mgr.refreshRegions() }
+        // Defer mgr.refreshRegions() until NAV or OfflineTileManagerSheet opens so
+        // native MapLibre/EGL libraries are not eagerly loaded on cold app startup.
         viewModelScope.launch {
             runCatching {
                 mgr.regionsFlow.collect { regions ->
@@ -1200,7 +1202,10 @@ class AegisCommandViewModel @JvmOverloads constructor(
                 return@launch
             }
 
-            val preferredBackend = if (_uiState.value.powerProfile == PowerProfile.CONSERVE) {
+            val preferredBackend = if (
+                _uiState.value.powerProfile == PowerProfile.CONSERVE ||
+                DeviceCapabilityInspector.isEmulator()
+            ) {
                 InferenceBackend.CPU
             } else {
                 preFlight.deviceTier.preferredBackend
@@ -1224,7 +1229,10 @@ class AegisCommandViewModel @JvmOverloads constructor(
             )
         }
         when (destination) {
-            AegisDestination.NAV -> refreshNavMapPack()
+            AegisDestination.NAV -> {
+                refreshNavMapPack()
+                refreshOfflineRegions()
+            }
             AegisDestination.INTEL -> {
                 refreshVaultFiles()
                 refreshSolarTimesFromCurrentCoords()
@@ -1256,6 +1264,16 @@ class AegisCommandViewModel @JvmOverloads constructor(
         if (show) refreshProvisioningAssets()
     }
 
+    fun setShowSettingsSheet(show: Boolean) {
+        _uiState.update { it.copy(showSettingsSheet = show) }
+    }
+
+    fun toggleImperialUnits() {
+        val next = !_uiState.value.useImperialUnits
+        prefs.setImperialUnits(next)
+        _uiState.update { it.copy(useImperialUnits = next) }
+    }
+
     fun dismissSafetyBanner() {
         _uiState.update { it.copy(showSafetyBanner = false) }
     }
@@ -1268,10 +1286,11 @@ class AegisCommandViewModel @JvmOverloads constructor(
             prefs.setPersistedSosNote(null)
             sosStateMachine.onRfSilentEnabled()
             runCatching { nearbySosManager?.stopAllForRfSilent() }
+            runCatching { MeshForegroundService.stopForRfSilent(getApplication()) }
         } else {
             runCatching { nearbySosManager?.ensureSubscriptionsActive() }
+            runCatching { MeshForegroundService.syncWithRfState(getApplication()) }
         }
-        runCatching { MeshForegroundService.syncWithRfState(getApplication()) }
     }
 
     private fun buildInitialMeshState(app: Application): MeshUiState {

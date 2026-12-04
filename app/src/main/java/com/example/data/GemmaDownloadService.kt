@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
@@ -84,12 +85,24 @@ class GemmaDownloadService : Service() {
         val spec = GemmaModelCatalog.byId(prefs().getString(KEY_MODEL, null) ?: return START_NOT_STICKY)
             ?: return START_NOT_STICKY
         val allowMobile = prefs().getBoolean(KEY_ALLOW_MOBILE, false)
-        startForeground(NOTIFICATION_ID, notification("Preparing ${spec.displayName}", 0, false))
+        val fgOk = runCatching {
+            val notif = notification("Preparing ${spec.displayName}", 0, false)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                startForeground(NOTIFICATION_ID, notif)
+            }
+            true
+        }.getOrDefault(false)
+        if (!fgOk) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (downloadJob?.isActive != true) {
             updateStatus(ModelDownloadStatus(ModelDownloadStatus.DOWNLOADING, spec.id, File(modelDirectory, "${spec.fileName}.part").length(), spec.expectedBytes, message = "Preparing secure download…"))
             downloadJob = scope.launch { download(spec, allowMobile) }
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     private suspend fun download(spec: GemmaModelSpec, allowMobile: Boolean) {

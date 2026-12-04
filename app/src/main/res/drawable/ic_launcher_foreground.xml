@@ -1,23 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <!-- Tactical shield silhouette centered inside 66dp safe zone (24..84) -->
-    <path
-        android:fillColor="#FFF59E0B"
-        android:pathData="M54,24 L78,33 L78,53 C78,68 67,79 54,84 C41,79 30,68 30,53 L30,33 Z" />
-    <!-- Inner shield cutout -->
-    <path
-        android:fillColor="#FF0E1316"
-        android:pathData="M54,30 L72,36.8 L72,53 C72,64.5 63.5,73.5 54,77.6 C44.5,73.5 36,64.5 36,53 L36,36.8 Z" />
-    <!-- North-pointing compass chevron in Phosphor Amber -->
-    <path
-        android:fillColor="#FFF59E0B"
-        android:pathData="M54,37 L64,63 L54,57 L44,63 Z" />
-    <!-- Center zero-reticle dot -->
-    <path
-        android:fillColor="#FF10B981"
-        android:pathData="M54,50 A3,3 0 1,1 53.99,50 Z" />
-</vector>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:width="66dp"
+        android:height="66dp"
+        android:drawable="@drawable/aegis_launcher_emblem_1796380247302"
+        android:gravity="center" />
+</layer-list>

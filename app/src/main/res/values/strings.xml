@@ -12,4 +12,9 @@
     <string name="provisioning_subtitle">Push or pick local files. Maps, compass, mesh, and manuals FTS work without the AI model.</string>
     <string name="unverified_vault_tag">⚠ Not from vault: verify</string>
     <string name="plant_id_caveat">⚠ Never eat or apply wild plants on AI visual identification alone.</string>
+    <string name="settings_title">Field Settings</string>
+    <string name="settings_subtitle">Units, display protection, power profile, and vault security.</string>
+    <string name="peer_qr_title">Node Identity QR</string>
+    <string name="morse_fullscreen_title">OPTICAL MORSE BEACON</string>
+    <string name="triage_viewer_title">Field Triage Protocol</string>
 </resources>

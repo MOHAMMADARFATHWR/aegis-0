@@ -1,6 +1,8 @@
 package com.example.ui.components
 
+import android.app.ActivityManager
 import android.content.ComponentCallbacks2
+import android.content.Context
 import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -10,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +44,7 @@ import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapLibreMapOptions
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.layers.CircleLayer
@@ -449,6 +453,7 @@ fun OfflineVectorMapView(
     onCameraCenterChanged: (Double, Double) -> Unit = { _, _ -> },
     onMapTapLatLon: ((Double, Double) -> Unit)? = null,
     onLongPressLatLon: (Double, Double) -> Unit = { _, _ -> },
+    onMapUnavailable: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -456,14 +461,44 @@ fun OfflineVectorMapView(
     val colors = AegisTheme.colors
     val type = AegisTheme.typography
 
-    remember(context) {
-        OsmTileHttpConfig.ensureConfigured(context.applicationContext)
-        MapLibre.getInstance(context.applicationContext)
-        true
+    var mapInitError by remember { mutableStateOf<String?>(null) }
+
+    val gles3Supported = remember(context) {
+        runCatching {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            val reqGlEs = am?.deviceConfigurationInfo?.reqGlEsVersion ?: 0
+            reqGlEs == 0 || reqGlEs >= 0x30000
+        }.getOrDefault(true)
     }
 
-    val mapView = remember {
-        MapView(context).apply { onCreate(null) }
+    val mapLibreReady = remember(context, gles3Supported) {
+        if (!gles3Supported) {
+            mapInitError = "OpenGL ES 3.0 unavailable; switched to tactical compass grid."
+            false
+        } else {
+            runCatching {
+                OsmTileHttpConfig.ensureConfigured(context.applicationContext)
+                MapLibre.getInstance(context.applicationContext)
+                true
+            }.onFailure { err ->
+                mapInitError = err.message ?: "Offline map engine unavailable on this device."
+            }.getOrDefault(false)
+        }
+    }
+
+    val mapView = remember(mapLibreReady) {
+        if (!mapLibreReady) {
+            null
+        } else {
+            runCatching {
+                // Use TextureView mode inside Compose AndroidView to prevent SurfaceView/EGL
+                // window conflicts and rendernode crashes on software-GLES emulators.
+                val options = MapLibreMapOptions.createFromAttributes(context).textureMode(true)
+                MapView(context, options).apply { onCreate(null) }
+            }.onFailure { err ->
+                mapInitError = err.message ?: "Unable to initialize MapView surface."
+            }.getOrNull()
+        }
     }
 
     var mapRef by remember { mutableStateOf<MapLibreMap?>(null) }
@@ -480,6 +515,36 @@ fun OfflineVectorMapView(
     val latestCameraCenter by rememberUpdatedState(onCameraCenterChanged)
     val latestFollowUser by rememberUpdatedState(followUserLocation)
     val latestOnFollowChanged by rememberUpdatedState(onFollowUserLocationChanged)
+    val latestOnMapUnavailable by rememberUpdatedState(onMapUnavailable)
+
+    if (mapView == null) {
+        LaunchedEffect(Unit) {
+            latestOnMapUnavailable()
+        }
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(colors.surfaceBase)
+                .padding(24.dp)
+                .testTag("offline_vector_map_view"),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(AegisShapes.CardHero)
+                    .background(colors.surfaceContainerLow)
+                    .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.CardHero)
+                    .padding(16.dp),
+            ) {
+                Text(
+                    text = mapInitError ?: "Map renderer unavailable on this hardware. Compass, coordinates, and waypoints remain active.",
+                    style = type.label,
+                    color = colors.textSecondary,
+                )
+            }
+        }
+        return
+    }
 
     DisposableEffect(lifecycleOwner, mapView, context) {
         var started = false
@@ -490,19 +555,19 @@ fun OfflineVectorMapView(
             override fun onConfigurationChanged(newConfig: Configuration) = Unit
             @Deprecated("Deprecated in Java")
             override fun onLowMemory() {
-                if (!destroyed) mapView.onLowMemory()
+                if (!destroyed) runCatching { mapView.onLowMemory() }
             }
             override fun onTrimMemory(level: Int) {
                 if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW && !destroyed) {
-                    mapView.onLowMemory()
+                    runCatching { mapView.onLowMemory() }
                 }
             }
         }
-        context.applicationContext.registerComponentCallbacks(lowMemCallback)
+        runCatching { context.applicationContext.registerComponentCallbacks(lowMemCallback) }
 
         fun moveToStarted() {
             if (!started && !destroyed) {
-                mapView.onStart()
+                runCatching { mapView.onStart() }
                 started = true
             }
         }
@@ -510,14 +575,14 @@ fun OfflineVectorMapView(
         fun moveToResumed() {
             moveToStarted()
             if (!resumed && !destroyed) {
-                mapView.onResume()
+                runCatching { mapView.onResume() }
                 resumed = true
             }
         }
 
         fun moveToPaused() {
             if (resumed && !destroyed) {
-                mapView.onPause()
+                runCatching { mapView.onPause() }
                 resumed = false
             }
         }
@@ -525,7 +590,7 @@ fun OfflineVectorMapView(
         fun moveToStopped() {
             moveToPaused()
             if (started && !destroyed) {
-                mapView.onStop()
+                runCatching { mapView.onStop() }
                 started = false
             }
         }
@@ -545,7 +610,7 @@ fun OfflineVectorMapView(
                 Lifecycle.Event.ON_DESTROY -> {
                     moveToStopped()
                     if (!destroyed) {
-                        mapView.onDestroy()
+                        runCatching { mapView.onDestroy() }
                         destroyed = true
                     }
                 }
@@ -559,7 +624,7 @@ fun OfflineVectorMapView(
             runCatching { context.applicationContext.unregisterComponentCallbacks(lowMemCallback) }
             moveToStopped()
             if (!destroyed) {
-                mapView.onDestroy()
+                runCatching { mapView.onDestroy() }
                 destroyed = true
             }
         }
@@ -569,174 +634,190 @@ fun OfflineVectorMapView(
         AndroidView(
             factory = {
                 mapView.apply {
-                    addOnDidFailLoadingMapListener { reason ->
-                        mapLoadError = reason.ifBlank { "Unable to load local PMTiles vector archive." }
-                    }
-                    getMapAsync { map ->
-                        mapRef = map
-                        map.uiSettings.apply {
-                            isCompassEnabled = false
-                            isLogoEnabled = false
-                            isAttributionEnabled = false
-                            isRotateGesturesEnabled = true
-                            isZoomGesturesEnabled = true
-                            isScrollGesturesEnabled = true
+                    runCatching {
+                        addOnDidFailLoadingMapListener { reason ->
+                            mapLoadError = reason.ifBlank { "Unable to load local PMTiles vector archive." }
                         }
-                        map.addOnCameraMoveStartedListener { reason ->
-                            if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE && latestFollowUser) {
-                                latestOnFollowChanged(false)
+                        getMapAsync { map ->
+                            runCatching {
+                                mapRef = map
+                                map.uiSettings.apply {
+                                    isCompassEnabled = false
+                                    isLogoEnabled = false
+                                    isAttributionEnabled = false
+                                    isRotateGesturesEnabled = true
+                                    isZoomGesturesEnabled = true
+                                    isScrollGesturesEnabled = true
+                                }
+                                map.addOnCameraMoveStartedListener { reason ->
+                                    if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE && latestFollowUser) {
+                                        latestOnFollowChanged(false)
+                                    }
+                                }
+                                map.addOnCameraIdleListener {
+                                    map.cameraPosition.target?.let { target ->
+                                        latestCameraCenter(target.latitude, target.longitude)
+                                    }
+                                }
+                                map.addOnMapClickListener { latLng ->
+                                    val handler = latestMapTap
+                                    if (handler != null) {
+                                        handler(latLng.latitude, latLng.longitude)
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                }
+                                map.addOnMapLongClickListener { latLng ->
+                                    latestLongPress(latLng.latitude, latLng.longitude)
+                                    true
+                                }
+                                loadedStyleJson = styleJson
+                                map.setStyle(Style.Builder().fromJson(styleJson)) { style ->
+                                    mapLoadError = null
+                                    runCatching {
+                                        applyNavigationOverlays(
+                                            style = style,
+                                            nightRedMode = nightRedMode,
+                                            userLat = userLat,
+                                            userLon = userLon,
+                                            userHeadingDeg = userHeadingDeg,
+                                            waypoints = waypoints,
+                                            trackPoints = trackPoints,
+                                            nearbyPois = nearbyPois,
+                                            activeTarget = activeTarget,
+                                            walkingRoutePoints = walkingRoutePoints,
+                                            routeStart = routeStart,
+                                            routeEnd = routeEnd,
+                                        )
+                                    }
+                                }
+                                val initialLat = userLat ?: activeTarget?.lat ?: waypoints.firstOrNull()?.lat
+                                val initialLon = userLon ?: activeTarget?.lon ?: waypoints.firstOrNull()?.lon
+                                if (initialLat != null && initialLon != null) {
+                                    if (userLat != null && userLon != null) {
+                                        hasCenteredOnFix = true
+                                        lastTrackedLatLon = userLat to userLon
+                                    }
+                                    val cameraBuilder = CameraPosition.Builder()
+                                        .target(LatLng(initialLat, initialLon))
+                                        .zoom(OfflineMapCameraPolicy.DEFAULT_TRACKING_ZOOM)
+                                    if (rotateMapWithHeading && userHeadingDeg != null) {
+                                        cameraBuilder.bearing(userHeadingDeg)
+                                    }
+                                    map.cameraPosition = cameraBuilder.build()
+                                }
+                            }.onFailure { err ->
+                                mapLoadError = err.message ?: "Unable to configure offline map."
                             }
                         }
-                        map.addOnCameraIdleListener {
-                            map.cameraPosition.target?.let { target ->
-                                latestCameraCenter(target.latitude, target.longitude)
-                            }
-                        }
-                        map.addOnMapClickListener { latLng ->
-                            val handler = latestMapTap
-                            if (handler != null) {
-                                handler(latLng.latitude, latLng.longitude)
-                                true
-                            } else {
-                                false
-                            }
-                        }
-                        map.addOnMapLongClickListener { latLng ->
-                            latestLongPress(latLng.latitude, latLng.longitude)
-                            true
-                        }
-                        loadedStyleJson = styleJson
-                        map.setStyle(Style.Builder().fromJson(styleJson)) { style ->
-                            mapLoadError = null
-                            applyNavigationOverlays(
-                                style = style,
-                                nightRedMode = nightRedMode,
-                                userLat = userLat,
-                                userLon = userLon,
-                                userHeadingDeg = userHeadingDeg,
-                                waypoints = waypoints,
-                                trackPoints = trackPoints,
-                                nearbyPois = nearbyPois,
-                                activeTarget = activeTarget,
-                                walkingRoutePoints = walkingRoutePoints,
-                                routeStart = routeStart,
-                                routeEnd = routeEnd,
-                            )
-                        }
-                        val initialLat = userLat ?: activeTarget?.lat ?: waypoints.firstOrNull()?.lat
-                        val initialLon = userLon ?: activeTarget?.lon ?: waypoints.firstOrNull()?.lon
-                        if (initialLat != null && initialLon != null) {
-                            if (userLat != null && userLon != null) {
-                                hasCenteredOnFix = true
-                                lastTrackedLatLon = userLat to userLon
-                            }
-                            val cameraBuilder = CameraPosition.Builder()
-                                .target(LatLng(initialLat, initialLon))
-                                .zoom(OfflineMapCameraPolicy.DEFAULT_TRACKING_ZOOM)
-                            if (rotateMapWithHeading && userHeadingDeg != null) {
-                                cameraBuilder.bearing(userHeadingDeg)
-                            }
-                            map.cameraPosition = cameraBuilder.build()
-                        }
+                    }.onFailure { err ->
+                        mapLoadError = err.message ?: "Unable to bind offline map renderer."
                     }
                 }
             },
             update = {
                 val map = mapRef ?: return@AndroidView
-                if (loadedStyleJson != styleJson) {
-                    loadedStyleJson = styleJson
-                    map.setStyle(Style.Builder().fromJson(styleJson)) { style ->
-                        mapLoadError = null
-                        applyNavigationOverlays(
-                            style = style,
-                            nightRedMode = nightRedMode,
-                            userLat = userLat,
-                            userLon = userLon,
-                            userHeadingDeg = userHeadingDeg,
-                            waypoints = waypoints,
-                            trackPoints = trackPoints,
-                            nearbyPois = nearbyPois,
-                            activeTarget = activeTarget,
-                            walkingRoutePoints = walkingRoutePoints,
-                            routeStart = routeStart,
-                            routeEnd = routeEnd,
-                        )
-                    }
-                } else {
-                    map.getStyle { style ->
-                        if (style.isFullyLoaded) {
-                            applyNavigationOverlays(
-                                style = style,
-                                nightRedMode = nightRedMode,
-                                userLat = userLat,
-                                userLon = userLon,
-                                userHeadingDeg = userHeadingDeg,
-                                waypoints = waypoints,
-                                trackPoints = trackPoints,
-                                nearbyPois = nearbyPois,
-                                activeTarget = activeTarget,
-                                walkingRoutePoints = walkingRoutePoints,
-                                routeStart = routeStart,
-                                routeEnd = routeEnd,
-                            )
+                runCatching {
+                    if (loadedStyleJson != styleJson) {
+                        loadedStyleJson = styleJson
+                        map.setStyle(Style.Builder().fromJson(styleJson)) { style ->
+                            mapLoadError = null
+                            runCatching {
+                                applyNavigationOverlays(
+                                    style = style,
+                                    nightRedMode = nightRedMode,
+                                    userLat = userLat,
+                                    userLon = userLon,
+                                    userHeadingDeg = userHeadingDeg,
+                                    waypoints = waypoints,
+                                    trackPoints = trackPoints,
+                                    nearbyPois = nearbyPois,
+                                    activeTarget = activeTarget,
+                                    walkingRoutePoints = walkingRoutePoints,
+                                    routeStart = routeStart,
+                                    routeEnd = routeEnd,
+                                )
+                            }
+                        }
+                    } else {
+                        map.getStyle { style ->
+                            if (style.isFullyLoaded) {
+                                runCatching {
+                                    applyNavigationOverlays(
+                                        style = style,
+                                        nightRedMode = nightRedMode,
+                                        userLat = userLat,
+                                        userLon = userLon,
+                                        userHeadingDeg = userHeadingDeg,
+                                        waypoints = waypoints,
+                                        trackPoints = trackPoints,
+                                        nearbyPois = nearbyPois,
+                                        activeTarget = activeTarget,
+                                        walkingRoutePoints = walkingRoutePoints,
+                                        routeStart = routeStart,
+                                        routeEnd = routeEnd,
+                                    )
+                                }
+                            }
                         }
                     }
-                }
 
-                val recenterRequested = recenterTrigger > handledRecenterTrigger
-                if (recenterRequested) {
-                    handledRecenterTrigger = recenterTrigger
-                }
+                    val recenterRequested = recenterTrigger > handledRecenterTrigger
+                    if (recenterRequested) {
+                        handledRecenterTrigger = recenterTrigger
+                    }
 
-                if (
-                    userLat != null &&
-                    userLon != null &&
-                    OfflineMapCameraPolicy.shouldAnimateCamera(
-                        followUserLocation = followUserLocation,
-                        hasCenteredOnFix = hasCenteredOnFix,
-                        recenterRequested = recenterRequested,
-                        lastTrackedCoords = lastTrackedLatLon,
-                        userLat = userLat,
-                        userLon = userLon,
+                    if (
+                        userLat != null &&
+                        userLon != null &&
+                        OfflineMapCameraPolicy.shouldAnimateCamera(
+                            followUserLocation = followUserLocation,
+                            hasCenteredOnFix = hasCenteredOnFix,
+                            recenterRequested = recenterRequested,
+                            lastTrackedCoords = lastTrackedLatLon,
+                            userLat = userLat,
+                            userLon = userLon,
+                        )
+                    ) {
+                        val isInitialOrRecenter = recenterRequested || !hasCenteredOnFix
+                        hasCenteredOnFix = true
+                        lastTrackedLatLon = userLat to userLon
+                        val zoom = OfflineMapCameraPolicy.resolveTrackingZoom(
+                            currentZoom = map.cameraPosition.zoom,
+                            isRecenterOrInitial = isInitialOrRecenter,
+                        )
+                        map.animateCamera(
+                            CameraUpdateFactory.newLatLngZoom(LatLng(userLat, userLon), zoom),
+                            if (isInitialOrRecenter) 450 else 500,
+                        )
+                    }
+
+                    if (zoomDeltaSequence > handledZoomSequence && zoomDeltaAmount != 0.0) {
+                        handledZoomSequence = zoomDeltaSequence
+                        val nextZoom = (map.cameraPosition.zoom + zoomDeltaAmount).coerceIn(2.0, 20.0)
+                        map.animateCamera(CameraUpdateFactory.zoomTo(nextZoom))
+                    }
+
+                    if (focusTargetSequence > handledFocusSequence && focusLat != null && focusLon != null) {
+                        handledFocusSequence = focusTargetSequence
+                        map.animateCamera(
+                            CameraUpdateFactory.newLatLngZoom(LatLng(focusLat, focusLon), 13.0),
+                            550,
+                        )
+                    }
+
+                    val nextBearing = OfflineMapCameraPolicy.shouldRotateCameraBearing(
+                        rotateMapWithHeading = rotateMapWithHeading,
+                        currentCameraBearing = map.cameraPosition.bearing,
+                        userHeadingDeg = userHeadingDeg,
                     )
-                ) {
-                    val isInitialOrRecenter = recenterRequested || !hasCenteredOnFix
-                    hasCenteredOnFix = true
-                    lastTrackedLatLon = userLat to userLon
-                    val zoom = OfflineMapCameraPolicy.resolveTrackingZoom(
-                        currentZoom = map.cameraPosition.zoom,
-                        isRecenterOrInitial = isInitialOrRecenter,
-                    )
-                    map.animateCamera(
-                        CameraUpdateFactory.newLatLngZoom(LatLng(userLat, userLon), zoom),
-                        if (isInitialOrRecenter) 450 else 500,
-                    )
-                }
-
-                if (zoomDeltaSequence > handledZoomSequence && zoomDeltaAmount != 0.0) {
-                    handledZoomSequence = zoomDeltaSequence
-                    val nextZoom = (map.cameraPosition.zoom + zoomDeltaAmount).coerceIn(2.0, 20.0)
-                    map.animateCamera(CameraUpdateFactory.zoomTo(nextZoom))
-                }
-
-                if (focusTargetSequence > handledFocusSequence && focusLat != null && focusLon != null) {
-                    handledFocusSequence = focusTargetSequence
-                    map.animateCamera(
-                        CameraUpdateFactory.newLatLngZoom(LatLng(focusLat, focusLon), 13.0),
-                        550,
-                    )
-                }
-
-                val nextBearing = OfflineMapCameraPolicy.shouldRotateCameraBearing(
-                    rotateMapWithHeading = rotateMapWithHeading,
-                    currentCameraBearing = map.cameraPosition.bearing,
-                    userHeadingDeg = userHeadingDeg,
-                )
-                if (nextBearing != null) {
-                    val rotatedPos = CameraPosition.Builder(map.cameraPosition)
-                        .bearing(nextBearing)
-                        .build()
-                    map.animateCamera(CameraUpdateFactory.newCameraPosition(rotatedPos), 200)
+                    if (nextBearing != null) {
+                        val rotatedPos = CameraPosition.Builder(map.cameraPosition)
+                            .bearing(nextBearing)
+                            .build()
+                        map.animateCamera(CameraUpdateFactory.newCameraPosition(rotatedPos), 200)
+                    }
                 }
             },
             modifier = Modifier.fillMaxSize(),
