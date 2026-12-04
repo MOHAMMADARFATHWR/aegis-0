@@ -35,6 +35,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
@@ -69,6 +70,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.agent.InferenceBackend
@@ -214,6 +216,41 @@ fun CommandScreen(
             .padding(horizontal = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 1.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    "AEGIS-0  /  FIELD SYSTEM",
+                    style = type.log.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.25.sp),
+                    color = colors.primary,
+                )
+                Text("Command", style = type.heading.copy(fontSize = 22.sp), color = colors.textPrimary)
+            }
+            Spacer(Modifier.weight(1f))
+            val aiReady = state.llmState is LlmEngineState.Ready
+            Row(
+                modifier = Modifier
+                    .clip(AegisShapes.Pill)
+                    .background(if (aiReady) colors.secondaryTint else colors.surfaceContainerHigh)
+                    .border(AegisShapes.BorderWidth, if (aiReady) colors.secondary.copy(alpha = 0.5f) else colors.outlineSubtle, AegisShapes.Pill)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                Box(
+                    Modifier.size(7.dp).clip(CircleShape).background(if (aiReady) colors.secondary else colors.primary),
+                )
+                Text(
+                    if (aiReady) "AI READY" else "OFFLINE",
+                    style = type.log.copy(fontWeight = FontWeight.Bold),
+                    color = if (aiReady) colors.secondary else colors.textSecondary,
+                )
+            }
+        }
+
         // 1. Compact 2x2 Bento Telemetry Strip
         TelemetryBentoGrid(
             telemetry = state.telemetry,

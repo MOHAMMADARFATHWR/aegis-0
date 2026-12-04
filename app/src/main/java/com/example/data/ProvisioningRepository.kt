@@ -12,6 +12,29 @@ import java.security.MessageDigest
 
 class ProvisioningRepository(private val context: Context) {
 
+    suspend fun verifyCatalogModelForInference(file: File): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val spec = listOf(GemmaModelCatalog.E2B, GemmaModelCatalog.E4B).firstOrNull { it.fileName == file.name }
+                ?: error("This model is not in the pinned AEGIS catalog.")
+            require(file.isFile && file.length() == spec.expectedBytes) { "Model file size does not match the pinned catalog." }
+            require(file.inputStream().use { input ->
+                val header = ByteArray(8)
+                input.read(header) == header.size && String(header, Charsets.US_ASCII) == "LITERTLM"
+            }) { "Model file is not a LiteRT-LM bundle." }
+            val digest = MessageDigest.getInstance("SHA-256")
+            file.inputStream().buffered().use { input ->
+                val buffer = ByteArray(1024 * 1024)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    digest.update(buffer, 0, count)
+                }
+            }
+            val actualHash = digest.digest().joinToString("") { "%02x".format(it) }
+            require(actualHash.equals(spec.sha256, ignoreCase = true)) { "Model SHA-256 does not match the pinned catalog." }
+        }
+    }
+
     fun baseAssetDir(): File {
         return runCatching { context.getExternalFilesDir(null) ?: context.filesDir }
             .getOrElse { File(System.getProperty("java.io.tmpdir") ?: "/tmp", "aegis_test_assets") }

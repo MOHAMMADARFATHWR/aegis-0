@@ -1178,6 +1178,17 @@ class AegisCommandViewModel @JvmOverloads constructor(
                 }.getOrNull() ?: return@launch
                 _uiState.update { it.copy(modelBannerMessage = "Adaptive AI selected Gemma E2B to preserve memory and thermal headroom.") }
             }
+            val modelIntegrity = provisioningRepo.verifyCatalogModelForInference(modelFile)
+            if (modelIntegrity.isFailure) {
+                val message = "Model verification failed: ${modelIntegrity.exceptionOrNull()?.message ?: "unknown error"}"
+                _uiState.update {
+                    it.copy(
+                        llmState = LlmEngineState.Failed(LlmFailureReason.MODEL_MISSING, message),
+                        modelBannerMessage = message,
+                    )
+                }
+                return@launch
+            }
             if (!preFlight.ok) {
                 val reason = preFlight.failureReason ?: LlmFailureReason.MODEL_MISSING
                 _uiState.update {
@@ -1351,7 +1362,7 @@ class AegisCommandViewModel @JvmOverloads constructor(
     }
 
     fun updateMeshComposer(text: String) {
-        _meshState.update { it.copy(composerText = text.take(240)) }
+        _meshState.update { it.copy(composerText = text.take(240), sendError = null) }
     }
 
     fun sendMeshChatMessage() {
@@ -1359,21 +1370,27 @@ class AegisCommandViewModel @JvmOverloads constructor(
         val text = current.composerText.trim()
         if (text.isEmpty() || _uiState.value.isRfSilent) return
         val repo = meshRepo ?: return
-        _meshState.update { it.copy(composerText = "") }
+        _meshState.update { it.copy(sendError = null) }
         viewModelScope.launch {
-            val tel = _uiState.value.telemetry
-            val g = latestGnss
-            val includeLoc = current.includeLocation
-            repo.queueOutboundMessage(
-                channel = current.selectedChannel,
-                text = text,
-                priority = "normal",
-                targetPeerIdHex = current.selectedDirectPeerId,
-                lat = if (includeLoc) g?.latitude ?: tel.latitude else null,
-                lon = if (includeLoc) g?.longitude ?: tel.longitude else null,
-                accuracyM = if (includeLoc) g?.accuracyMeters ?: tel.accuracyMeters else null,
-            )
-            runCatching { MeshForegroundService.syncWithRfState(getApplication()) }
+            runCatching {
+                val tel = _uiState.value.telemetry
+                val g = latestGnss
+                val includeLoc = current.includeLocation
+                repo.queueOutboundMessage(
+                    channel = current.selectedChannel,
+                    text = text,
+                    priority = "normal",
+                    targetPeerIdHex = current.selectedDirectPeerId,
+                    lat = if (includeLoc) g?.latitude ?: tel.latitude else null,
+                    lon = if (includeLoc) g?.longitude ?: tel.longitude else null,
+                    accuracyM = if (includeLoc) g?.accuracyMeters ?: tel.accuracyMeters else null,
+                )
+                MeshForegroundService.syncWithRfState(getApplication())
+            }.onSuccess {
+                _meshState.update { state -> if (state.composerText.trim() == text) state.copy(composerText = "", sendError = null) else state.copy(sendError = null) }
+            }.onFailure { error ->
+                _meshState.update { it.copy(sendError = error.message ?: "Message blocked by mesh security policy.") }
+            }
         }
     }
 
@@ -1815,6 +1832,10 @@ class AegisCommandViewModel @JvmOverloads constructor(
             PinUnlockOutcome.INVALID -> {
                 _uiState.update { it.copy(pinUnlockError = "Invalid PIN") }
             }
+            PinUnlockOutcome.LOCKED_OUT -> {
+                val seconds = ((prefs.getPinLockoutUntilMs() - System.currentTimeMillis()).coerceAtLeast(0L) + 999L) / 1000L
+                _uiState.update { it.copy(pinUnlockError = "Too many attempts. Try again in ${seconds.coerceAtLeast(1L)} seconds.") }
+            }
         }
     }
 
@@ -1822,7 +1843,7 @@ class AegisCommandViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             stopMorseBeacon()
             sosStateMachine.cancelOrStop()
-            SecurityHardeningManager.executePanicWipe(
+            val report = SecurityHardeningManager.executePanicWipe(
                 context = getApplication(),
                 prefs = prefs,
                 provisioningRepo = provisioningRepo,
@@ -1833,7 +1854,11 @@ class AegisCommandViewModel @JvmOverloads constructor(
             _navState.value = NavUiState()
             _meshState.value = MeshUiState()
             _intelState.value = IntelUiState()
-            onWipeComplete()
+            if (report.complete) {
+                onWipeComplete()
+            } else {
+                _uiState.update { it.copy(modelBannerMessage = "Wipe incomplete: ${report.failures.joinToString("; ")}") }
+            }
         }
     }
 

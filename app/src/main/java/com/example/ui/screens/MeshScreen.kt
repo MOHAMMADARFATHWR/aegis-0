@@ -102,6 +102,7 @@ data class MeshUiState(
     val selectedDirectPeerId: String? = null,
     val groupPassphrase: String = "",
     val composerText: String = "",
+    val sendError: String? = null,
     val includeLocation: Boolean = true,
     val sosState: SosState = SosState.Idle,
     val sosEmergencyType: SosEmergencyType = SosEmergencyType.GENERAL_SOS,
@@ -385,6 +386,24 @@ fun MeshScreen(
                 }
             }
         }
+        val channelProtection = when (meshState.selectedChannel) {
+            MeshChannel.PUBLIC -> "PUBLIC CHANNEL • NOT ENCRYPTED"
+            MeshChannel.GROUP -> if (meshState.groupPassphrase.length >= 12) "GROUP CHANNEL • ENCRYPTED" else "GROUP LOCKED • SET A 12+ CHARACTER PASSPHRASE"
+            MeshChannel.DIRECT -> {
+                val peer = meshState.peers.firstOrNull { it.peerId == meshState.selectedDirectPeerId }
+                when {
+                    peer == null -> "DIRECT • SELECT A PEER"
+                    !peer.verified -> "DIRECT LOCKED • VERIFY PEER IDENTITY"
+                    else -> "DIRECT • ENCRYPTED TO VERIFIED PEER"
+                }
+            }
+        }
+        Text(
+            text = channelProtection,
+            style = type.log.copy(fontWeight = FontWeight.Bold),
+            color = if (meshState.selectedChannel == MeshChannel.PUBLIC) colors.warning else colors.secondary,
+            modifier = Modifier.testTag("mesh_channel_security_status"),
+        )
 
         // 4. Detected Nearby SOS Alerts + DTN Message Feed
         LazyColumn(
@@ -456,6 +475,9 @@ fun MeshScreen(
         }
 
         // 6. Message Composer Bar
+        meshState.sendError?.let { error ->
+            Text(error, style = type.log, color = colors.error, modifier = Modifier.testTag("mesh_send_error"))
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,

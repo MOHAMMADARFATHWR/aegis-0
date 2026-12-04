@@ -43,6 +43,7 @@ import com.example.data.OfflineRegionSummary
 import com.example.mesh.MeshChannel
 import com.example.mesh.SosEmergencyType
 import com.example.ui.components.FloatingNavDock
+import com.example.ui.components.AegisBackdrop
 import com.example.ui.components.GlobalStatusStrip
 import com.example.ui.components.StatusDetailBottomSheet
 import com.example.ui.screens.ActiveNavigationTarget
@@ -269,6 +270,7 @@ fun AegisShellContent(
             .fillMaxSize()
             .background(colors.surfaceBase),
     ) {
+        AegisBackdrop()
         Column(modifier = Modifier.fillMaxSize()) {
             GlobalStatusStrip(
                 state = state,

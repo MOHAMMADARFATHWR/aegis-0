@@ -105,14 +105,19 @@ class GemmaDownloadService : Service() {
             val freeBytes = StatFs(filesDir.absolutePath).availableBytes
             if (freeBytes < requiredBytes) error("Need ${formatBytes(requiredBytes)} free; only ${formatBytes(freeBytes)} is available.")
 
-            val offset = part.length()
-            if (offset > spec.expectedBytes) part.delete()
+            if (part.length() > spec.expectedBytes) part.delete()
+            val savedEtag = prefs().getString(etagKey(spec), null)
+            // A partial file without its validator cannot safely be joined to a new upstream object.
+            if (part.length() > 0L && savedEtag.isNullOrBlank()) part.delete()
             connection = (URL(spec.downloadUrl).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 20_000
                 readTimeout = 45_000
                 instanceFollowRedirects = true
                 setRequestProperty("Accept-Encoding", "identity")
-                if (part.exists() && part.length() > 0L) setRequestProperty("Range", "bytes=${part.length()}-")
+                if (part.exists() && part.length() > 0L) {
+                    setRequestProperty("Range", "bytes=${part.length()}-")
+                    setRequestProperty("If-Range", savedEtag)
+                }
                 connect()
             }
             activeConnection = connection
@@ -121,7 +126,30 @@ class GemmaDownloadService : Service() {
             if (responseCode !in listOf(HttpURLConnection.HTTP_OK, HttpURLConnection.HTTP_PARTIAL)) {
                 error("Model server returned HTTP $responseCode.")
             }
-            if (part.length() > 0L && responseCode == HttpURLConnection.HTTP_OK) part.delete()
+            if (append) {
+                val range = connection.getHeaderField("Content-Range")
+                    ?: error("Model server omitted Content-Range; partial data was not appended.")
+                val rangeParts = Regex("^bytes (\\d+)-(\\d+)/(\\d+)$", RegexOption.IGNORE_CASE)
+                    .matchEntire(range.trim())?.groupValues
+                val actualStart = rangeParts?.get(1)?.toLongOrNull()
+                val rangeEnd = rangeParts?.get(2)?.toLongOrNull()
+                val rangeTotal = rangeParts?.get(3)?.toLongOrNull()
+                if (actualStart == null || actualStart != part.length() || rangeEnd == null || rangeEnd < actualStart || rangeTotal != spec.expectedBytes) {
+                    error("Model server resumed at an invalid byte range; partial data was not appended.")
+                }
+                val responseEtag = connection.getHeaderField("ETag")
+                if (!responseEtag.isNullOrBlank() && responseEtag != savedEtag) {
+                    part.delete()
+                    prefs().edit().remove(etagKey(spec)).apply()
+                    error("Model artifact changed upstream. Retry to download a fresh copy.")
+                }
+            }
+            if (part.length() > 0L && responseCode == HttpURLConnection.HTTP_OK) {
+                part.delete()
+                prefs().edit().remove(etagKey(spec)).apply()
+            }
+            val responseEtag = connection.getHeaderField("ETag")
+            if (!responseEtag.isNullOrBlank()) prefs().edit().putString(etagKey(spec), responseEtag).apply()
             val startBytes = if (append) part.length() else 0L
             updateStatus(ModelDownloadStatus(ModelDownloadStatus.DOWNLOADING, spec.id, startBytes, spec.expectedBytes))
             var lastAt = System.currentTimeMillis()
@@ -132,6 +160,7 @@ class GemmaDownloadService : Service() {
                     val buffer = ByteArray(256 * 1024)
                     while (true) {
                         currentCoroutineContext().ensureActive()
+                        if (!allowMobile && !isWifiConnected()) error("Wi-Fi connection was lost. Download paused; reconnect to Wi-Fi to resume.")
                         val count = input.read(buffer)
                         if (count < 0) break
                         output.write(buffer, 0, count)
@@ -147,6 +176,7 @@ class GemmaDownloadService : Service() {
                             lastBytes = downloaded
                         }
                     }
+                    output.fd.sync()
                 }
             }
             val actualSize = part.length()
@@ -162,13 +192,16 @@ class GemmaDownloadService : Service() {
                 error("Could not finalize the verified model file.")
             }
             backup.delete()
-            runCatching {
-                val marker = File(modelDirectory, "${spec.fileName}.verified")
-                val tempMarker = File(modelDirectory, "${spec.fileName}.verified.part")
-                tempMarker.writeText("${GemmaModelCatalog.VERSION}:${spec.sha256}")
-                if (marker.exists()) marker.delete()
-                tempMarker.renameTo(marker)
+            prefs().edit().remove(etagKey(spec)).apply()
+            val marker = File(modelDirectory, "${spec.fileName}.verified")
+            val tempMarker = File(modelDirectory, "${spec.fileName}.verified.part")
+            RandomAccessFile(tempMarker, "rw").use { markerFile ->
+                markerFile.setLength(0L)
+                markerFile.write("${GemmaModelCatalog.VERSION}:${spec.sha256}".toByteArray(Charsets.UTF_8))
+                markerFile.fd.sync()
             }
+            if (marker.exists()) check(marker.delete()) { "Could not replace model verification record." }
+            check(tempMarker.renameTo(marker)) { "Could not persist model verification record." }
             updateStatus(ModelDownloadStatus(ModelDownloadStatus.COMPLETE, spec.id, spec.expectedBytes, spec.expectedBytes, message = "Verified and ready for offline use."))
             updateNotification(spec, ModelDownloadStatus(ModelDownloadStatus.COMPLETE, spec.id, spec.expectedBytes, spec.expectedBytes))
             delay(2_000)
@@ -297,6 +330,8 @@ class GemmaDownloadService : Service() {
             }
             ContextCompat.startForegroundService(context, intent)
         }
+
+        private fun etagKey(spec: GemmaModelSpec): String = "etag_${spec.id}"
 
         fun pause(context: Context) {
             context.startService(Intent(context, GemmaDownloadService::class.java).setAction(ACTION_PAUSE))

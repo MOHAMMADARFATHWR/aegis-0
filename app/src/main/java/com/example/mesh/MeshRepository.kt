@@ -24,6 +24,8 @@ enum class MeshChannel(val wireName: String, val label: String) {
     }
 }
 
+class MeshSecurityException(message: String) : IllegalStateException(message)
+
 /**
  * Coordinates DTN queue, Tink encryption/signatures, peer key verification,
  * and SQLCipher-encrypted Room persistence (`mesh_message`, `mesh_peer`).
@@ -75,6 +77,20 @@ class MeshRepository(
         batteryPct: Int? = null,
     ): MeshMessageEntity {
         val cleanText = text.trim().take(240)
+        if (cleanText.isEmpty()) throw MeshSecurityException("Message cannot be empty.")
+        if (channel == MeshChannel.GROUP && groupPassphrase.length < MIN_GROUP_PASSPHRASE_CHARS) {
+            throw MeshSecurityException("Group messages are blocked until a passphrase of at least $MIN_GROUP_PASSPHRASE_CHARS characters is configured.")
+        }
+        val requestedPeerId = targetPeerIdHex?.lowercase()
+        if (channel == MeshChannel.DIRECT && requestedPeerId.isNullOrBlank()) {
+            throw MeshSecurityException("Choose a verified peer before sending a direct message.")
+        }
+        if (channel == MeshChannel.DIRECT && requestedPeerId !in verifiedPeerIds) {
+            throw MeshSecurityException("Direct message blocked: verify this peer using the shared authentication code first.")
+        }
+        if (channel == MeshChannel.DIRECT && (requestedPeerId == null || !peerKeyCache.containsKey(requestedPeerId))) {
+            throw MeshSecurityException("Direct message blocked: this peer's encryption keys are unavailable. Rediscover the peer and verify its identity.")
+        }
         val isSos = priority.equals("sos", ignoreCase = true)
         val payloadJson = JSONObject().apply {
             put("ch", channel.wireName)
@@ -97,25 +113,18 @@ class MeshRepository(
         var dstBytes = MeshPacket.broadcastDstId()
         val wirePayload: ByteArray = when (channel) {
             MeshChannel.GROUP -> {
-                if (groupPassphrase.isBlank()) {
-                    rawPayload
-                } else {
-                    flags = flags or MeshPacket.FLAG_GROUP_ENC
-                    val key = crypto.deriveGroupKey(groupPassphrase)
-                    crypto.encryptChaCha20Poly1305(key, rawPayload, "group".toByteArray())
-                }
+                flags = flags or MeshPacket.FLAG_GROUP_ENC
+                val key = crypto.deriveGroupKey(groupPassphrase)
+                crypto.encryptChaCha20Poly1305(key, rawPayload, "group".toByteArray())
             }
             MeshChannel.DIRECT -> {
-                val peerBytes = targetPeerIdHex?.hexToByteArrayOrNull(MeshPacket.NODE_ID_SIZE)
-                val peerKeys = targetPeerIdHex?.let { peerKeyCache[it] }
-                if (peerBytes != null && peerKeys != null) {
-                    dstBytes = peerBytes
-                    flags = flags or MeshPacket.FLAG_DIRECT_ENC or MeshPacket.FLAG_REQUEST_ACK
-                    val sessionKey = crypto.derivePairwiseSessionKey(peerKeys.second)
-                    crypto.encryptChaCha20Poly1305(sessionKey, rawPayload, peerBytes)
-                } else {
-                    rawPayload
-                }
+                val peerBytes = requestedPeerId?.hexToByteArrayOrNull(MeshPacket.NODE_ID_SIZE)
+                val peerKeys = requestedPeerId?.let { peerKeyCache[it] }
+                if (peerBytes == null || peerKeys == null) throw MeshSecurityException("Direct message blocked: peer key material is invalid.")
+                dstBytes = peerBytes
+                flags = flags or MeshPacket.FLAG_DIRECT_ENC or MeshPacket.FLAG_REQUEST_ACK
+                val sessionKey = crypto.derivePairwiseSessionKey(peerKeys.second)
+                crypto.encryptChaCha20Poly1305(sessionKey, rawPayload, peerBytes)
             }
             MeshChannel.PUBLIC -> {
                 if (isSos) flags = flags or MeshPacket.FLAG_REQUEST_ACK
@@ -425,6 +434,7 @@ class MeshRepository(
     }
 
     companion object {
+        const val MIN_GROUP_PASSPHRASE_CHARS = 12
         @Volatile
         private var sharedInstance: MeshRepository? = null
 

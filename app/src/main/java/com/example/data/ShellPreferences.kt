@@ -38,6 +38,10 @@ interface ShellPreferences {
     fun setDuressPinHash(hash: String?) = Unit
     fun isDuressVaultActive(): Boolean = false
     fun setDuressVaultActive(active: Boolean) = Unit
+    fun getPinFailedAttempts(): Int = 0
+    fun setPinFailedAttempts(count: Int) = Unit
+    fun getPinLockoutUntilMs(): Long = 0L
+    fun setPinLockoutUntilMs(timestampMs: Long) = Unit
     fun clearAll() = Unit
 }
 
@@ -152,6 +156,11 @@ class AndroidShellPreferences(context: Context) : ShellPreferences {
         prefs.edit().putBoolean(KEY_DURESS_ACTIVE, active).commit()
     }
 
+    override fun getPinFailedAttempts(): Int = prefs.getInt(KEY_PIN_FAILED_ATTEMPTS, 0)
+    override fun setPinFailedAttempts(count: Int) { prefs.edit().putInt(KEY_PIN_FAILED_ATTEMPTS, count.coerceAtLeast(0)).commit() }
+    override fun getPinLockoutUntilMs(): Long = prefs.getLong(KEY_PIN_LOCKOUT_UNTIL, 0L)
+    override fun setPinLockoutUntilMs(timestampMs: Long) { prefs.edit().putLong(KEY_PIN_LOCKOUT_UNTIL, timestampMs.coerceAtLeast(0L)).commit() }
+
     override fun clearAll() {
         prefs.edit().clear().commit()
     }
@@ -170,5 +179,7 @@ class AndroidShellPreferences(context: Context) : ShellPreferences {
         const val KEY_NORMAL_PIN_HASH = "normal_pin_hash"
         const val KEY_DURESS_PIN_HASH = "duress_pin_hash"
         const val KEY_DURESS_ACTIVE = "duress_vault_active"
+        const val KEY_PIN_FAILED_ATTEMPTS = "pin_failed_attempts"
+        const val KEY_PIN_LOCKOUT_UNTIL = "pin_lockout_until_ms"
     }
 }

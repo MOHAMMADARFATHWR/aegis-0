@@ -36,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -78,8 +79,18 @@ fun FloatingNavDock(
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = 72.dp)
                     .clip(AegisShapes.FloatingDock)
-                    .background(colors.surfaceContainerHigh.copy(alpha = 0.96f))
-                    .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.FloatingDock)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(colors.surfaceContainerHigh.copy(alpha = 0.98f), colors.surfaceBase.copy(alpha = 0.97f)),
+                        ),
+                    )
+                    .border(
+                        AegisShapes.BorderWidth,
+                        Brush.horizontalGradient(
+                            listOf(colors.primary.copy(alpha = 0.26f), colors.outlineSubtle, colors.secondary.copy(alpha = 0.16f)),
+                        ),
+                        AegisShapes.FloatingDock,
+                    )
                     .padding(horizontal = 8.dp, vertical = 6.dp)
                     .testTag("floating_nav_dock"),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -116,6 +127,15 @@ fun FloatingNavDock(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
+                        if (selected) {
+                            Box(
+                                Modifier
+                                    .padding(bottom = 3.dp)
+                                    .size(4.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(colors.primary),
+                            )
+                        }
                         Icon(
                             imageVector = icon,
                             contentDescription = dest.label,

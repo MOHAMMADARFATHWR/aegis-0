@@ -86,10 +86,11 @@ abstract class AegisDatabase : RoomDatabase() {
 
         fun wipeAll(context: Context) {
             synchronized(this) {
-                runCatching { instance?.close() }
+                instance?.close()
                 instance = null
                 context.applicationContext.deleteDatabase(DB_NAME)
-                KeystorePassphraseManager(context).wipeWrappedPassphrase()
+                check(!context.applicationContext.getDatabasePath(DB_NAME).exists()) { "Encrypted database could not be removed" }
+                check(KeystorePassphraseManager(context).wipeWrappedPassphrase()) { "Encrypted database key could not be removed" }
             }
         }
     }

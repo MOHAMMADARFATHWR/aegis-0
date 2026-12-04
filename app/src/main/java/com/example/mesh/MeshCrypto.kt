@@ -144,26 +144,22 @@ class MeshCrypto private constructor(
 
         fun loadOrCreate(context: Context): MeshCrypto {
             val file = File(context.filesDir, IDENTITY_FILE)
-            val wrappingKey = runCatching {
-                com.example.data.db.KeystorePassphraseManager(context).getOrCreatePassphrase()
-            }.getOrNull()
+            val wrappingKey = com.example.data.db.KeystorePassphraseManager(context).getOrCreatePassphrase()
 
             if (file.exists()) {
-                val loaded = runCatching {
+                try {
                     val stored = file.readBytes()
-                    val plain = if (wrappingKey != null && stored.size > 128) {
+                    val plain = if (stored.size == IDENTITY_PLAINTEXT_SIZE + IDENTITY_TAG_SIZE) {
                         ChaCha20Poly1305(wrappingKey).decrypt(stored, IDENTITY_FILE.toByteArray())
-                    } else if (stored.size == 128) {
-                        stored
                     } else {
-                        error("Invalid identity length")
+                        throw IllegalStateException("Legacy plaintext mesh identity is blocked. Existing identity was preserved; use recovery or an intentional panic wipe to rotate it.")
                     }
-                    require(plain.size == 128) { "Invalid decrypted identity length" }
+                    require(plain.size == IDENTITY_PLAINTEXT_SIZE) { "Invalid decrypted identity length" }
                     val edPriv = plain.copyOfRange(0, 32)
                     val edPub = plain.copyOfRange(32, 64)
                     val xPriv = plain.copyOfRange(64, 96)
                     val xPub = plain.copyOfRange(96, 128)
-                    MeshCrypto(
+                    return MeshCrypto(
                         NodeIdentity(
                             nodeId = deriveNodeId(edPub),
                             ed25519PrivateKey = edPriv,
@@ -172,33 +168,45 @@ class MeshCrypto private constructor(
                             x25519PublicKey = xPub,
                         ),
                     )
-                }.getOrNull()
-                if (loaded != null) return loaded
+                } catch (error: Throwable) {
+                    throw IllegalStateException("Could not unlock the existing AEGIS mesh identity. It was preserved and no replacement identity was created.", error)
+                }
             }
             val created = createEphemeral()
-            runCatching {
-                val out = ByteArray(128)
+            val tempFile = File(file.parentFile, "$IDENTITY_FILE.part")
+            try {
+                val out = ByteArray(IDENTITY_PLAINTEXT_SIZE)
                 created.identity.ed25519PrivateKey.copyInto(out, 0)
                 created.identity.ed25519PublicKey.copyInto(out, 32)
                 created.identity.x25519PrivateKey.copyInto(out, 64)
                 created.identity.x25519PublicKey.copyInto(out, 96)
-                val toWrite = if (wrappingKey != null) {
-                    ChaCha20Poly1305(wrappingKey).encrypt(out, IDENTITY_FILE.toByteArray())
-                } else {
-                    out
+                val encrypted = ChaCha20Poly1305(wrappingKey).encrypt(out, IDENTITY_FILE.toByteArray())
+                tempFile.outputStream().use { stream ->
+                    stream.write(encrypted)
+                    stream.flush()
+                    stream.fd.sync()
                 }
-                file.writeBytes(toWrite)
+                check(tempFile.renameTo(file)) { "Could not atomically persist encrypted mesh identity" }
+                out.fill(0)
+            } catch (error: Throwable) {
+                tempFile.delete()
+                throw IllegalStateException("Could not safely persist the encrypted mesh identity. Mesh cryptography is unavailable.", error)
             }
             return created
         }
 
-        fun wipeIdentity(context: Context) {
-            runCatching { File(context.filesDir, IDENTITY_FILE).delete() }
+        fun wipeIdentity(context: Context): Boolean {
+            val file = File(context.filesDir, IDENTITY_FILE)
+            if (file.exists() && !file.delete()) return false
+            return !file.exists()
         }
 
         fun deriveNodeId(ed25519PublicKey: ByteArray): ByteArray {
             val sha = MessageDigest.getInstance("SHA-256").digest(ed25519PublicKey)
             return sha.copyOfRange(0, MeshPacket.NODE_ID_SIZE)
         }
+
+        private const val IDENTITY_PLAINTEXT_SIZE = 128
+        private const val IDENTITY_TAG_SIZE = 16
     }
 }

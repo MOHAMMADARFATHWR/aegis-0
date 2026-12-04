@@ -43,6 +43,8 @@ class Phase6HardeningTest {
         var normalPinHashVal: String? = null
         var duressPinHashVal: String? = null
         var duressActiveFlag = false
+        var pinFailedAttemptsVal = 0
+        var pinLockoutUntil = 0L
 
         override fun isRfSilent() = rfSilentFlag
         override fun setRfSilent(enabled: Boolean) { rfSilentFlag = enabled }
@@ -70,6 +72,10 @@ class Phase6HardeningTest {
         override fun setDuressPinHash(hash: String?) { duressPinHashVal = hash }
         override fun isDuressVaultActive() = duressActiveFlag
         override fun setDuressVaultActive(active: Boolean) { duressActiveFlag = active }
+        override fun getPinFailedAttempts() = pinFailedAttemptsVal
+        override fun setPinFailedAttempts(count: Int) { pinFailedAttemptsVal = count }
+        override fun getPinLockoutUntilMs() = pinLockoutUntil
+        override fun setPinLockoutUntilMs(timestampMs: Long) { pinLockoutUntil = timestampMs }
 
         override fun clearAll() {
             rfSilentFlag = false
@@ -116,10 +122,14 @@ class Phase6HardeningTest {
 
         // Invalid PIN
         assertEquals(PinUnlockOutcome.INVALID, SecurityHardeningManager.evaluateUnlock(prefs, "0000"))
+        assertEquals(1, prefs.pinFailedAttemptsVal)
+        assertEquals(PinUnlockOutcome.LOCKED_OUT, SecurityHardeningManager.evaluateUnlock(prefs, "9911"))
+        prefs.setPinLockoutUntilMs(0L)
 
         // Duress PIN unlocks into decoy vault state
         assertEquals(PinUnlockOutcome.DURESS, SecurityHardeningManager.evaluateUnlock(prefs, "9911"))
         assertTrue(prefs.isDuressVaultActive())
+        assertTrue(prefs.getDuressPinHash()!!.startsWith("pbkdf2-sha256\$"))
 
         // Normal PIN restores normal vault state
         assertEquals(PinUnlockOutcome.NORMAL, SecurityHardeningManager.evaluateUnlock(prefs, "4821"))
