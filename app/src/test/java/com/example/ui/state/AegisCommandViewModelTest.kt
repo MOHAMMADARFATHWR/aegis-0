@@ -160,4 +160,163 @@ class AegisCommandViewModelTest {
         vm.setDockVisible(true)
         assertTrue(vm.uiState.value.dockVisible)
     }
+
+    @Test
+    fun `navState followUserLocation defaults true and toggles cleanly`() = runTest(testDispatcher) {
+        val fakeApp = Application()
+        val vm = AegisCommandViewModel(
+            application = fakeApp,
+            prefs = InMemoryShellPreferences(),
+            provisioningRepo = ProvisioningRepository(fakeApp),
+            llmEngine = StubReadyLlmEngine(),
+        )
+        advanceUntilIdle()
+
+        assertTrue(vm.navState.value.followUserLocation)
+        vm.setMapFollowUserLocation(false)
+        assertFalse(vm.navState.value.followUserLocation)
+        vm.setMapFollowUserLocation(true)
+        assertTrue(vm.navState.value.followUserLocation)
+    }
+
+    @Test
+    fun `offline tile manager actions update sheet visibility, camera center, and region focus`() = runTest(testDispatcher) {
+        val fakeApp = Application()
+        val vm = AegisCommandViewModel(
+            application = fakeApp,
+            prefs = InMemoryShellPreferences(),
+            provisioningRepo = ProvisioningRepository(fakeApp),
+            llmEngine = StubReadyLlmEngine(),
+        )
+        advanceUntilIdle()
+
+        assertFalse(vm.navState.value.showOfflineTileManager)
+        vm.setShowOfflineTileManager(true)
+        assertTrue(vm.navState.value.showOfflineTileManager)
+
+        vm.updateMapCameraCenter(37.4220, -122.0841)
+        assertEquals(37.4220, vm.navState.value.mapCenterLat!!, 0.0001)
+        assertEquals(-122.0841, vm.navState.value.mapCenterLon!!, 0.0001)
+
+        val region = com.example.data.OfflineRegionSummary(
+            regionId = 42L,
+            name = "Ukiah Ridge (10km)",
+            centerLat = 39.23726,
+            centerLon = -123.15003,
+            radiusKm = 10.0,
+            boundsNorth = 39.32,
+            boundsSouth = 39.15,
+            boundsEast = -123.03,
+            boundsWest = -123.27,
+            minZoom = 10.0,
+            maxZoom = 15.0,
+            completedResources = 200L,
+            requiredResources = 200L,
+            status = com.example.data.OfflineCacheStatus.COMPLETE,
+        )
+        val prevSeq = vm.navState.value.focusRegionSeq
+        vm.viewOfflineRegionOnMap(region)
+
+        assertEquals(AegisDestination.NAV, vm.uiState.value.currentDestination)
+        assertFalse(vm.navState.value.showOfflineTileManager)
+        assertFalse(vm.navState.value.followUserLocation)
+        assertEquals(prevSeq + 1, vm.navState.value.focusRegionSeq)
+        assertEquals(39.23726, vm.navState.value.focusRegionLat!!, 0.0001)
+        assertEquals(-123.15003, vm.navState.value.focusRegionLon!!, 0.0001)
+
+        assertFalse(vm.navState.value.rotateMapWithHeading)
+        vm.toggleMapHeadingUp()
+        assertTrue(vm.navState.value.rotateMapWithHeading)
+        vm.toggleMapHeadingUp()
+        assertFalse(vm.navState.value.rotateMapWithHeading)
+    }
+
+    @Test
+    fun `two-point OSM walking route picker sets start, destination, and clears cleanly`() = runTest(testDispatcher) {
+        val fakeApp = Application()
+        val vm = AegisCommandViewModel(
+            application = fakeApp,
+            prefs = InMemoryShellPreferences(),
+            provisioningRepo = ProvisioningRepository(fakeApp),
+            llmEngine = StubReadyLlmEngine(),
+        )
+        advanceUntilIdle()
+
+        assertFalse(vm.navState.value.isPickRoutePointsMode)
+        vm.toggleRoutePickMode()
+        assertTrue(vm.navState.value.isPickRoutePointsMode)
+
+        // First map tap sets Point A and stays in pick mode awaiting Point B
+        vm.onMapRoutePointTapped(37.4200, -122.0860)
+        assertNotNull(vm.navState.value.routeStart)
+        assertEquals("Point A", vm.navState.value.routeStart?.label)
+        assertTrue(vm.navState.value.isPickRoutePointsMode)
+
+        // Second map tap sets Point B, exits pick mode, and sets activeTarget
+        vm.onMapRoutePointTapped(37.4220, -122.0830)
+        assertNotNull(vm.navState.value.routeEnd)
+        assertEquals("Point B", vm.navState.value.routeEnd?.label)
+        assertFalse(vm.navState.value.isPickRoutePointsMode)
+        assertEquals("Point B", vm.navState.value.activeTarget?.label)
+        advanceUntilIdle()
+
+        // Stopping navigation clears walking route endpoints and active target
+        vm.stopNavigation()
+        assertEquals(null, vm.navState.value.routeStart)
+        assertEquals(null, vm.navState.value.routeEnd)
+        assertEquals(null, vm.navState.value.walkingRoute)
+        assertEquals(null, vm.navState.value.activeTarget)
+    }
+
+    @Test
+    fun `selecting emergency type updates default SOS note while preserving custom text`() = runTest(testDispatcher) {
+        val fakeApp = Application()
+        val vm = AegisCommandViewModel(
+            application = fakeApp,
+            prefs = InMemoryShellPreferences(),
+            provisioningRepo = ProvisioningRepository(fakeApp),
+            llmEngine = StubReadyLlmEngine(),
+        )
+        advanceUntilIdle()
+
+        assertEquals(com.example.mesh.SosEmergencyType.GENERAL_SOS, vm.meshState.value.sosEmergencyType)
+        vm.selectSosEmergencyType(com.example.mesh.SosEmergencyType.MEDICAL)
+        assertEquals(com.example.mesh.SosEmergencyType.MEDICAL, vm.meshState.value.sosEmergencyType)
+        assertEquals(com.example.mesh.SosEmergencyType.MEDICAL.defaultNote, vm.meshState.value.sosNote)
+
+        vm.updateSosNote("Custom trauma note")
+        vm.selectSosEmergencyType(com.example.mesh.SosEmergencyType.TRAPPED)
+        assertEquals(com.example.mesh.SosEmergencyType.TRAPPED, vm.meshState.value.sosEmergencyType)
+        assertEquals("Custom trauma note", vm.meshState.value.sosNote)
+    }
+
+    @Test
+    fun `armSosBeacon starts countdown, cancel stops it, and RF-Silent blocks SOS`() = runTest(testDispatcher) {
+        val fakeApp = Application()
+        val prefs = InMemoryShellPreferences()
+        val vm = AegisCommandViewModel(
+            application = fakeApp,
+            prefs = prefs,
+            provisioningRepo = ProvisioningRepository(fakeApp),
+            llmEngine = StubReadyLlmEngine(),
+        )
+        advanceUntilIdle()
+
+        vm.armSosBeacon("Need rescue at creek")
+        testScheduler.runCurrent()
+        assertTrue(vm.meshState.value.sosState is com.example.mesh.SosState.Countdown)
+        assertTrue(vm.uiState.value.isSosArmed)
+
+        vm.cancelSosBeacon()
+        testScheduler.runCurrent()
+        assertFalse(vm.uiState.value.isSosArmed)
+
+        // Enabling RF-Silent blocks subsequent SOS attempts
+        vm.toggleRfSilent()
+        assertTrue(vm.uiState.value.isRfSilent)
+        vm.armSosBeacon("Blocked SOS")
+        testScheduler.runCurrent()
+        assertTrue(vm.meshState.value.sosState is com.example.mesh.SosState.BlockedRfSilent)
+        assertFalse(vm.uiState.value.isSosArmed)
+    }
 }

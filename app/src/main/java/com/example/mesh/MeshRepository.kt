@@ -47,6 +47,9 @@ class MeshRepository(
     @Volatile
     private var groupPassphrase: String = ""
 
+    @Volatile
+    var onIncomingSosDetected: ((SosEmergencyPacket) -> Unit)? = null
+
     fun setGroupPassphrase(passphrase: String) {
         groupPassphrase = passphrase
     }
@@ -162,6 +165,55 @@ class MeshRepository(
         return entity
     }
 
+    /**
+     * Ingests a verified [SosEmergencyPacket] discovered out-of-band (e.g. Nearby Messages BLE beacon
+     * in foreground or background) into the local DTN store & Room feed for Bluetooth mesh relay.
+     */
+    suspend fun ingestExternalSosPacket(sos: SosEmergencyPacket): MeshMessageEntity? {
+        val msgIdBytes = sos.msgIdHex.hexToByteArrayOrNull(MeshPacket.MSG_ID_SIZE) ?: return null
+        val srcIdBytes = sos.senderNodeIdHex.hexToByteArrayOrNull(MeshPacket.NODE_ID_SIZE) ?: return null
+        if (sos.senderNodeIdHex == crypto.identity.nodeIdHex) return null
+        if (router.hasSeen(sos.msgIdHex)) return null
+
+        var flags = MeshPacket.FLAG_SOS_PRIORITY
+        if (sos.lat != null && sos.lon != null) {
+            flags = flags or MeshPacket.FLAG_HAS_LOCATION
+        }
+        val packet = MeshPacket(
+            type = MeshPacketType.SOS,
+            flags = flags,
+            ttl = sos.ttl.coerceIn(1, 5),
+            msgId = msgIdBytes,
+            srcId = srcIdBytes,
+            dstId = MeshPacket.broadcastDstId(),
+            createdEpochSec = (sos.timestampMs / 1000L).coerceAtLeast(1L),
+            fragIndex = 0,
+            fragCount = 1,
+            payload = sos.toMeshPayloadJson().toByteArray(Charsets.UTF_8),
+        )
+        val decision = router.onIncomingPacket(packet, fromPeerId = "nearby_messages")
+        if (decision is DtnRouter.IncomingDecision.IgnoredDuplicate) return null
+
+        val now = System.currentTimeMillis()
+        val entity = MeshMessageEntity(
+            msgId = sos.msgIdHex,
+            channel = MeshChannel.PUBLIC.wireName,
+            srcId = sos.senderNodeIdHex,
+            dstId = MeshPacket.broadcastDstId().toHexString(),
+            payloadText = sos.formatWireSummary(),
+            ttl = sos.ttl.coerceIn(1, 5),
+            hopCount = (sos.hopCount + 1).coerceAtLeast(1),
+            state = DeliveryState.RELAYED.label,
+            includeLocation = sos.lat != null && sos.lon != null,
+            lat = sos.lat,
+            lon = sos.lon,
+            createdAtMs = sos.timestampMs,
+            expiresAtMs = now + DtnRouter.SOS_TTL_MS,
+        )
+        persistMessage(entity)
+        return entity
+    }
+
     fun buildKeyAnnouncePacket(): MeshPacket {
         val body = JSONObject().apply {
             put("name", crypto.identity.shortCallsign())
@@ -240,6 +292,24 @@ class MeshRepository(
                                 expiresAtMs = now + DtnRouter.STANDARD_TTL_MS,
                             ),
                         )
+                        if (assembled.type == MeshPacketType.SOS && assembled.srcIdHex != crypto.identity.nodeIdHex) {
+                            val acc = if (parsed.has("acc") && !parsed.isNull("acc")) parsed.optDouble("acc").toFloat() else null
+                            val sosPacket = SosEmergencyPacket(
+                                msgIdHex = assembled.msgIdHex,
+                                senderNodeIdHex = assembled.srcIdHex,
+                                callsign = "AEGIS-${assembled.srcIdHex.takeLast(4).uppercase()}",
+                                emergencyType = SosEmergencyType.fromWire(parsed.optString("sos_type", "")),
+                                note = txt.take(120),
+                                lat = lat,
+                                lon = lon,
+                                accuracyMeters = acc,
+                                batteryPct = parsed.optInt("bat", 100).coerceIn(0, 100),
+                                timestampMs = assembled.createdEpochSec * 1000L,
+                                ttl = assembled.ttl.coerceIn(1, 5),
+                                hopCount = (5 - assembled.ttl).coerceAtLeast(1),
+                            )
+                            onIncomingSosDetected?.invoke(sosPacket)
+                        }
                     }
 
                     if ((assembled.flags and MeshPacket.FLAG_REQUEST_ACK) != 0) {

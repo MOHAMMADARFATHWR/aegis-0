@@ -37,14 +37,22 @@ class MeshForegroundService : Service() {
     private var relayJob: Job? = null
     private lateinit var meshRepo: MeshRepository
     private lateinit var prefs: AndroidShellPreferences
+    private lateinit var nearbyBeaconManager: NearbySosBeaconManager
 
     @Volatile
     private var lastPeerCount: Int = 0
+
+    @Volatile
+    private var sosBroadcastActive: Boolean = false
 
     override fun onCreate() {
         super.onCreate()
         prefs = AndroidShellPreferences(applicationContext)
         meshRepo = MeshRepository.getOrCreate(applicationContext)
+        nearbyBeaconManager = NearbySosBeaconManager.getInstance(applicationContext)
+        meshRepo.onIncomingSosDetected = { packet ->
+            nearbyBeaconManager.recordMeshSosAlert(packet, sourceTransport = "BluetoothMesh")
+        }
         createNotificationChannel()
     }
 
@@ -52,6 +60,8 @@ class MeshForegroundService : Service() {
         when (intent?.action) {
             ACTION_ENABLE_RF_SILENT -> {
                 prefs.setRfSilent(true)
+                sosBroadcastActive = false
+                nearbyBeaconManager.stopAllForRfSilent()
                 stopMeshTransport()
                 updateNotification(rfSilent = true, peerCount = 0)
                 return START_NOT_STICKY
@@ -59,12 +69,22 @@ class MeshForegroundService : Service() {
             ACTION_SYNC_RF_STATE -> {
                 val rfSilent = prefs.isRfSilent()
                 if (rfSilent) {
+                    sosBroadcastActive = false
+                    nearbyBeaconManager.stopAllForRfSilent()
                     stopMeshTransport()
                     updateNotification(rfSilent = true, peerCount = 0)
                     return START_NOT_STICKY
                 }
             }
+            ACTION_STOP_SOS_BROADCAST -> {
+                sosBroadcastActive = false
+                nearbyBeaconManager.stopPublishing()
+                updateNotification(rfSilent = prefs.isRfSilent(), peerCount = lastPeerCount)
+                return START_STICKY
+            }
             ACTION_STOP -> {
+                sosBroadcastActive = false
+                nearbyBeaconManager.stopAllForRfSilent()
                 stopMeshTransport()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -73,10 +93,21 @@ class MeshForegroundService : Service() {
         }
 
         val rfSilent = prefs.isRfSilent()
+        if (intent?.action == ACTION_START_SOS_BROADCAST && !rfSilent) {
+            sosBroadcastActive = true
+            val rawBytes = intent.getByteArrayExtra(EXTRA_SOS_PACKET_BYTES)
+            val sosPacket = rawBytes?.let { SosEmergencyPacket.fromWireBytes(it).getOrNull() }
+            if (sosPacket != null) {
+                nearbyBeaconManager.publishEmergencyPacket(sosPacket)
+            }
+        }
+
         startForegroundCompat(buildNotification(rfSilent = rfSilent, peerCount = lastPeerCount))
         if (!rfSilent) {
             startMeshTransport()
+            nearbyBeaconManager.ensureSubscriptionsActive()
         } else {
+            nearbyBeaconManager.stopAllForRfSilent()
             stopMeshTransport()
         }
         return START_STICKY
@@ -200,10 +231,10 @@ class MeshForegroundService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
-        val statusText = if (rfSilent) {
-            "RF-SILENT ACTIVE — All mesh radios hardware-stopped"
-        } else {
-            "Mesh Relay Active • $peerCount peer${if (peerCount == 1) "" else "s"} nearby"
+        val statusText = when {
+            rfSilent -> "RF-SILENT ACTIVE — All mesh radios hardware-stopped"
+            sosBroadcastActive -> "SOS BROADCAST ACTIVE • Nearby BLE + $peerCount mesh peer${if (peerCount == 1) "" else "s"}"
+            else -> "Mesh Relay + BG SOS Listen • $peerCount peer${if (peerCount == 1) "" else "s"} nearby"
         }
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
@@ -230,6 +261,7 @@ class MeshForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        meshRepo.onIncomingSosDetected = null
         stopMeshTransport()
         serviceScope.cancel()
         super.onDestroy()
@@ -242,11 +274,41 @@ class MeshForegroundService : Service() {
         private const val NOTIFICATION_ID = 4001
         const val ACTION_SYNC_RF_STATE = "com.example.mesh.SYNC_RF_STATE"
         const val ACTION_ENABLE_RF_SILENT = "com.example.mesh.ENABLE_RF_SILENT"
+        const val ACTION_START_SOS_BROADCAST = "com.example.mesh.START_SOS_BROADCAST"
+        const val ACTION_STOP_SOS_BROADCAST = "com.example.mesh.STOP_SOS_BROADCAST"
         const val ACTION_STOP = "com.example.mesh.STOP"
+        const val EXTRA_SOS_PACKET_BYTES = "extra_sos_packet_bytes"
 
         fun syncWithRfState(context: Context) {
             val intent = Intent(context, MeshForegroundService::class.java).apply {
                 action = ACTION_SYNC_RF_STATE
+            }
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            }
+        }
+
+        fun startSosBroadcast(context: Context, packet: SosEmergencyPacket) {
+            val intent = Intent(context, MeshForegroundService::class.java).apply {
+                action = ACTION_START_SOS_BROADCAST
+                putExtra(EXTRA_SOS_PACKET_BYTES, packet.toWireBytes())
+            }
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            }
+        }
+
+        fun stopSosBroadcast(context: Context) {
+            val intent = Intent(context, MeshForegroundService::class.java).apply {
+                action = ACTION_STOP_SOS_BROADCAST
             }
             runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

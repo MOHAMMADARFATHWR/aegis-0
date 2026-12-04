@@ -134,6 +134,45 @@ class OfflineMapRepoTest {
         assertEquals("N", results[0].cardinal)
     }
 
+    @Test
+    fun `starter_pois json parses valid POIs across all survival categories and supports null All filter`() {
+        val assetFile = File("src/main/assets/starter_pois.json").let {
+            if (it.exists()) it else File("app/src/main/assets/starter_pois.json")
+        }
+        assertTrue("Expected starter_pois.json asset to exist", assetFile.exists())
+        val parsed = OfflineMapRepo.parseStarterPoisJson(assetFile.readText())
+        assertTrue("Expected starter POIs to parse cleanly", parsed.size >= 30)
+
+        val categories = parsed.map { it.category }.toSet()
+        assertTrue("water" in categories)
+        assertTrue("hospital" in categories)
+        assertTrue("shelter" in categories)
+        assertTrue("ham_repeater" in categories)
+        assertTrue("pharmacy" in categories)
+
+        // Verify invalid entries are rejected gracefully
+        val badFiltered = OfflineMapRepo.parseStarterPoisJson(
+            """[{"name":"","category":"water","lat":10.0,"lon":10.0},{"name":"OutOfBounds","category":"water","lat":99.0,"lon":10.0},{"name":"Valid","category":"water","lat":39.2089,"lon":-123.1753}]""",
+        )
+        assertEquals(1, badFiltered.size)
+        assertEquals("Valid", badFiltered[0].name)
+
+        // Query around 39.23726, -123.15003 with category = null (All) via R-Tree helper
+        val rows = parsed.mapIndexed { idx, p ->
+            PoiRow(idx + 1L, p.name, p.category, p.lat, p.lon)
+        }
+        val ukiahPois = OfflineMapRepo.querySupportDbRTree(
+            db = FakeRTreeSupportDb(rows),
+            category = null,
+            centerLat = 39.23726,
+            centerLon = -123.15003,
+            radiusMeters = 50_000,
+            limit = 20,
+        )
+        assertTrue("Expected nearby POIs around 39.23726, -123.15003, got ${ukiahPois.size}", ukiahPois.size >= 8)
+        assertTrue(ukiahPois.zipWithNext().all { (a, b) -> a.distanceMeters <= b.distanceMeters })
+    }
+
     private data class PoiRow(
         val id: Long,
         val name: String,

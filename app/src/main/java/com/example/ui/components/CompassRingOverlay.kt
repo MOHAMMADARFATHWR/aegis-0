@@ -43,6 +43,9 @@ fun CompassRingOverlay(
     calibrationNeeded: Boolean,
     targetBearingDeg: Double? = null,
     onToggleTrueMagnetic: () -> Unit,
+    compact: Boolean = false,
+    rotateMapWithHeading: Boolean = false,
+    onToggleMapHeadingUp: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = AegisTheme.colors
@@ -50,45 +53,59 @@ fun CompassRingOverlay(
     val effectiveHeading = headingDeg ?: 0.0
     val cardinal = if (headingDeg != null) GeoMath.cardinalDirection(headingDeg) else "--"
 
+    val dialBoxSize = if (compact) 118.dp else 164.dp
+    val canvasSize = if (compact) 102.dp else 144.dp
+    val dialAlpha = if (compact) 0.88f else 0.78f
+
     Column(
         modifier = modifier.testTag("compass_ring_overlay"),
-        horizontalAlignment = Alignment.CenterHorizontally,
+        horizontalAlignment = if (compact) Alignment.Start else Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Box(
             modifier = Modifier
-                .size(164.dp)
+                .size(dialBoxSize)
                 .clip(AegisShapes.BentoTile)
-                .background(colors.surfaceBase.copy(alpha = 0.78f))
+                .background(colors.surfaceBase.copy(alpha = dialAlpha))
                 .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.BentoTile),
             contentAlignment = Alignment.Center,
         ) {
-            Canvas(modifier = Modifier.size(144.dp)) {
+            Canvas(modifier = Modifier.size(canvasSize)) {
                 val center = Offset(size.width / 2f, size.height / 2f)
-                val radius = size.minDimension / 2f - 8.dp.toPx()
+                val ringInset = if (compact) 6.dp.toPx() else 8.dp.toPx()
+                val radius = size.minDimension / 2f - ringInset
 
                 drawCircle(
                     color = colors.outlineSubtle,
                     radius = radius,
                     center = center,
-                    style = Stroke(width = 2.dp.toPx()),
+                    style = Stroke(width = if (compact) 1.5.dp.toPx() else 2.dp.toPx()),
                 )
 
                 // Stationary top lubber triangle
+                val lubberHeight = if (compact) 4.dp.toPx() else 6.dp.toPx()
+                val lubberHalfWidth = if (compact) 4.dp.toPx() else 6.dp.toPx()
                 val lubber = Path().apply {
-                    moveTo(center.x, center.y - radius - 6.dp.toPx())
-                    lineTo(center.x - 6.dp.toPx(), center.y - radius + 4.dp.toPx())
-                    lineTo(center.x + 6.dp.toPx(), center.y - radius + 4.dp.toPx())
+                    moveTo(center.x, center.y - radius - lubberHeight)
+                    lineTo(center.x - lubberHalfWidth, center.y - radius + 3.dp.toPx())
+                    lineTo(center.x + lubberHalfWidth, center.y - radius + 3.dp.toPx())
                     close()
                 }
                 drawPath(lubber, color = colors.primary)
 
-                // Rotating compass tick ring
+                // Rotating compass tick ring (counter-rotated so North tick tracks world North)
                 rotate(degrees = -effectiveHeading.toFloat(), pivot = center) {
-                    for (deg in 0 until 360 step 15) {
+                    val step = if (compact) 30 else 15
+                    for (deg in 0 until 360 step step) {
                         val rad = Math.toRadians(deg.toDouble() - 90.0)
                         val isCardinal = deg % 90 == 0
-                        val innerR = radius - if (isCardinal) 12.dp.toPx() else 6.dp.toPx()
+                        val tickLen = when {
+                            isCardinal && compact -> 8.dp.toPx()
+                            isCardinal -> 12.dp.toPx()
+                            compact -> 4.dp.toPx()
+                            else -> 6.dp.toPx()
+                        }
+                        val innerR = radius - tickLen
                         val start = Offset(
                             center.x + (innerR * cos(rad)).toFloat(),
                             center.y + (innerR * sin(rad)).toFloat(),
@@ -105,20 +122,32 @@ fun CompassRingOverlay(
                             },
                             start = start,
                             end = end,
-                            strokeWidth = if (isCardinal) 3.dp.toPx() else 1.5.dp.toPx(),
+                            strokeWidth = if (isCardinal) 2.5.dp.toPx() else 1.25.dp.toPx(),
                         )
                     }
+
+                    // Prominent red North pointer triangle inside the ring at 0°
+                    val northTipR = radius - 2.dp.toPx()
+                    val northBaseR = radius - if (compact) 9.dp.toPx() else 13.dp.toPx()
+                    val northHalfSpread = if (compact) 3.5.dp.toPx() else 4.5.dp.toPx()
+                    val northArrow = Path().apply {
+                        moveTo(center.x, center.y - northTipR)
+                        lineTo(center.x - northHalfSpread, center.y - northBaseR)
+                        lineTo(center.x + northHalfSpread, center.y - northBaseR)
+                        close()
+                    }
+                    drawPath(northArrow, color = colors.error)
 
                     // Target bearing marker on compass ring if navigating
                     if (targetBearingDeg != null) {
                         val tRad = Math.toRadians(targetBearingDeg - 90.0)
                         val markerPos = Offset(
-                            center.x + ((radius - 16.dp.toPx()) * cos(tRad)).toFloat(),
-                            center.y + ((radius - 16.dp.toPx()) * sin(tRad)).toFloat(),
+                            center.x + ((radius - if (compact) 11.dp.toPx() else 16.dp.toPx()) * cos(tRad)).toFloat(),
+                            center.y + ((radius - if (compact) 11.dp.toPx() else 16.dp.toPx()) * sin(tRad)).toFloat(),
                         )
                         drawCircle(
                             color = colors.secondary,
-                            radius = 6.dp.toPx(),
+                            radius = if (compact) 4.dp.toPx() else 6.dp.toPx(),
                             center = markerPos,
                         )
                     }
@@ -128,7 +157,7 @@ fun CompassRingOverlay(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
                     text = if (headingDeg != null) "${headingDeg.toInt()}°" else "--°",
-                    style = type.telemetryLarge,
+                    style = if (compact) type.telemetryMedium else type.telemetryLarge,
                     color = colors.primary,
                 )
                 Text(
@@ -136,34 +165,66 @@ fun CompassRingOverlay(
                     style = type.log.copy(fontWeight = FontWeight.Bold),
                     color = colors.textPrimary,
                 )
-                val declText = when {
-                    declinationUnknown -> "Decl ?"
-                    declinationDeg != null -> String.format(Locale.US, "Decl %+.1f°", declinationDeg)
-                    else -> ""
-                }
-                if (declText.isNotEmpty()) {
-                    Text(text = declText, style = type.log, color = colors.textSecondary)
+                if (!compact) {
+                    val declText = when {
+                        declinationUnknown -> "Decl ?"
+                        declinationDeg != null -> String.format(Locale.US, "Decl %+.1f°", declinationDeg)
+                        else -> ""
+                    }
+                    if (declText.isNotEmpty()) {
+                        Text(text = declText, style = type.log, color = colors.textSecondary)
+                    }
                 }
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Box(
                 modifier = Modifier
-                    .defaultMinSize(minWidth = 56.dp, minHeight = 48.dp)
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                     .clip(AegisShapes.Pill)
-                    .background(colors.surfaceContainerHigh)
+                    .background(colors.surfaceContainerHigh.copy(alpha = 0.92f))
                     .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.Pill)
                     .clickable(onClick = onToggleTrueMagnetic)
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .padding(horizontal = if (compact) 10.dp else 12.dp, vertical = 8.dp)
                     .testTag("compass_true_mag_toggle"),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = if (trueNorth) "T | M  [TRUE]" else "T | M  [MAG]",
+                    text = if (compact) {
+                        if (trueNorth) "TRUE" else "MAG"
+                    } else {
+                        if (trueNorth) "T | M  [TRUE]" else "T | M  [MAG]"
+                    },
                     style = type.log.copy(fontWeight = FontWeight.Bold),
                     color = colors.primary,
                 )
+            }
+
+            if (onToggleMapHeadingUp != null) {
+                Box(
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .clip(if (rotateMapWithHeading) AegisShapes.MorphedActive else AegisShapes.Pill)
+                        .background(
+                            if (rotateMapWithHeading) colors.primaryTint else colors.surfaceContainerHigh.copy(alpha = 0.92f),
+                        )
+                        .border(
+                            AegisShapes.BorderWidth,
+                            if (rotateMapWithHeading) colors.primary else colors.outlineSubtle,
+                            if (rotateMapWithHeading) AegisShapes.MorphedActive else AegisShapes.Pill,
+                        )
+                        .clickable(onClick = onToggleMapHeadingUp)
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                        .testTag("compass_heading_up_toggle"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (rotateMapWithHeading) "HDG UP" else "N UP",
+                        style = type.log.copy(fontWeight = FontWeight.Bold),
+                        color = if (rotateMapWithHeading) colors.primary else colors.textPrimary,
+                    )
+                }
             }
         }
 
@@ -201,6 +262,25 @@ private fun PreviewCompassRingTactical() {
             calibrationNeeded = true,
             targetBearingDeg = 212.0,
             onToggleTrueMagnetic = {},
+        )
+    }
+}
+
+@Preview(name = "CompassRing - Compact Map Overlay", showBackground = true)
+@Composable
+private fun PreviewCompassRingCompact() {
+    AegisTheme {
+        CompassRingOverlay(
+            headingDeg = 64.0,
+            trueNorth = true,
+            declinationDeg = 13.2f,
+            declinationUnknown = false,
+            calibrationNeeded = false,
+            targetBearingDeg = 120.0,
+            compact = true,
+            rotateMapWithHeading = true,
+            onToggleTrueMagnetic = {},
+            onToggleMapHeadingUp = {},
         )
     }
 }

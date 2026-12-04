@@ -38,7 +38,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.agent.InferenceBackend
 import com.example.agent.LlmEngineState
 import com.example.data.GemmaModelCatalog
+import com.example.data.OfflineAreaRequest
+import com.example.data.OfflineRegionSummary
 import com.example.mesh.MeshChannel
+import com.example.mesh.SosEmergencyType
 import com.example.ui.components.FloatingNavDock
 import com.example.ui.components.GlobalStatusStrip
 import com.example.ui.components.StatusDetailBottomSheet
@@ -51,6 +54,7 @@ import com.example.ui.screens.MeshScreen
 import com.example.ui.screens.MeshUiState
 import com.example.ui.screens.NavScreen
 import com.example.ui.screens.NavUiState
+import com.example.ui.screens.OfflineTileManagerSheet
 import com.example.ui.screens.ProvisioningChecklistSheet
 import com.example.ui.state.AegisCommandViewModel
 import com.example.ui.state.AegisDestination
@@ -105,6 +109,26 @@ fun AegisApp(
         onSearchNavQueryChanged = viewModel::updateNavSearchQuery,
         onNavigateToTarget = viewModel::navigateToTarget,
         onDropWaypoint = viewModel::dropWaypoint,
+        onAddCustomPoi = viewModel::addCustomPoi,
+        onSetFollowUserLocation = viewModel::setMapFollowUserLocation,
+        onToggleMapHeadingUp = viewModel::toggleMapHeadingUp,
+        onOpenOfflineTiles = { viewModel.setShowOfflineTileManager(true) },
+        onCloseOfflineTiles = { viewModel.setShowOfflineTileManager(false) },
+        onRefreshOfflineTiles = viewModel::refreshOfflineRegions,
+        onStartOfflineTileCache = viewModel::startOfflineAreaCache,
+        onPauseOfflineRegion = viewModel::pauseOfflineRegion,
+        onResumeOfflineRegion = viewModel::resumeOfflineRegion,
+        onDeleteOfflineRegion = viewModel::deleteOfflineRegion,
+        onViewOfflineRegion = viewModel::viewOfflineRegionOnMap,
+        onDismissTileCacheNotice = viewModel::dismissTileCacheNotice,
+        onMapCameraCenterChanged = viewModel::updateMapCameraCenter,
+        onLocationPermissionGranted = viewModel::refreshGnssObserver,
+        onToggleRoutePickMode = viewModel::toggleRoutePickMode,
+        onPickRoutePoint = viewModel::onMapRoutePointTapped,
+        onSetRouteStart = viewModel::setRouteStart,
+        onSetRouteEnd = viewModel::setRouteEnd,
+        onClearWalkingRoute = viewModel::clearWalkingRoute,
+        onCacheOsmRoads = viewModel::cacheOsmRoadsForArea,
         onSelectMeshChannel = viewModel::selectMeshChannel,
         onUpdateGroupPassphrase = viewModel::updateGroupPassphrase,
         onSelectDirectPeer = viewModel::selectDirectPeer,
@@ -115,6 +139,9 @@ fun AegisApp(
         onRangeTestPeer = viewModel::sendRangeTestPing,
         onArmSos = viewModel::armSosBeacon,
         onCancelSos = viewModel::cancelSosBeacon,
+        onSelectSosEmergencyType = viewModel::selectSosEmergencyType,
+        onUpdateSosNote = viewModel::updateSosNote,
+        onDismissSosAlert = viewModel::dismissDetectedSosAlert,
         onRefreshMeshPermissions = viewModel::refreshMeshPermissions,
         computeSasForPeer = viewModel::computeSasForPeer,
         onSelectIntelTab = viewModel::selectIntelTab,
@@ -179,6 +206,26 @@ fun AegisShellContent(
     onSearchNavQueryChanged: (String) -> Unit = {},
     onNavigateToTarget: (ActiveNavigationTarget) -> Unit = {},
     onDropWaypoint: (String, String?, Double, Double) -> Unit = { _, _, _, _ -> },
+    onAddCustomPoi: (String, String, Double, Double, String?) -> Unit = { _, _, _, _, _ -> },
+    onSetFollowUserLocation: (Boolean) -> Unit = {},
+    onToggleMapHeadingUp: () -> Unit = {},
+    onOpenOfflineTiles: () -> Unit = {},
+    onCloseOfflineTiles: () -> Unit = {},
+    onRefreshOfflineTiles: () -> Unit = {},
+    onStartOfflineTileCache: (OfflineAreaRequest) -> Unit = {},
+    onPauseOfflineRegion: (Long) -> Unit = {},
+    onResumeOfflineRegion: (Long) -> Unit = {},
+    onDeleteOfflineRegion: (Long) -> Unit = {},
+    onViewOfflineRegion: (OfflineRegionSummary) -> Unit = {},
+    onDismissTileCacheNotice: () -> Unit = {},
+    onMapCameraCenterChanged: (Double, Double) -> Unit = { _, _ -> },
+    onLocationPermissionGranted: () -> Unit = {},
+    onToggleRoutePickMode: () -> Unit = {},
+    onPickRoutePoint: (Double, Double) -> Unit = { _, _ -> },
+    onSetRouteStart: (Double, Double, String?) -> Unit = { _, _, _ -> },
+    onSetRouteEnd: (Double, Double, String?) -> Unit = { _, _, _ -> },
+    onClearWalkingRoute: () -> Unit = {},
+    onCacheOsmRoads: (Double, Double, Double) -> Unit = { _, _, _ -> },
     onSelectMeshChannel: (MeshChannel) -> Unit = {},
     onUpdateGroupPassphrase: (String) -> Unit = {},
     onSelectDirectPeer: (String?) -> Unit = {},
@@ -189,6 +236,9 @@ fun AegisShellContent(
     onRangeTestPeer: (String) -> Unit = {},
     onArmSos: (String) -> Unit = {},
     onCancelSos: () -> Unit = {},
+    onSelectSosEmergencyType: (SosEmergencyType) -> Unit = {},
+    onUpdateSosNote: (String) -> Unit = {},
+    onDismissSosAlert: (String) -> Unit = {},
     onRefreshMeshPermissions: () -> Unit = {},
     computeSasForPeer: (String) -> String? = { null },
     onSelectIntelTab: (IntelSubTab) -> Unit = {},
@@ -260,6 +310,17 @@ fun AegisShellContent(
                         onNavigateToTarget = onNavigateToTarget,
                         onDropWaypoint = onDropWaypoint,
                         onOpenProvisioning = onOpenProvisioning,
+                        onAddCustomPoi = onAddCustomPoi,
+                        onSetFollowUserLocation = onSetFollowUserLocation,
+                        onToggleMapHeadingUp = onToggleMapHeadingUp,
+                        onOpenOfflineTiles = onOpenOfflineTiles,
+                        onMapCameraCenterChanged = onMapCameraCenterChanged,
+                        onLocationPermissionGranted = onLocationPermissionGranted,
+                        onToggleRoutePickMode = onToggleRoutePickMode,
+                        onPickRoutePoint = onPickRoutePoint,
+                        onSetRouteStart = onSetRouteStart,
+                        onSetRouteEnd = onSetRouteEnd,
+                        onClearWalkingRoute = onClearWalkingRoute,
                         onExportGpx = onExportGpx,
                         onImportGpx = onImportGpx,
                     )
@@ -280,6 +341,9 @@ fun AegisShellContent(
                         onRangeTestPeer = onRangeTestPeer,
                         onArmSos = onArmSos,
                         onCancelSos = onCancelSos,
+                        onSelectSosEmergencyType = onSelectSosEmergencyType,
+                        onUpdateSosNote = onUpdateSosNote,
+                        onDismissSosAlert = onDismissSosAlert,
                         onPermissionsUpdated = onRefreshMeshPermissions,
                         computeSasForPeer = computeSasForPeer,
                     )
@@ -347,6 +411,28 @@ fun AegisShellContent(
                 availableModelStorageBytes = state.availableModelStorageBytes,
                 onStartModelDownload = onStartModelDownload,
                 onPauseModelDownload = onPauseModelDownload,
+            )
+        }
+
+        if (navState.showOfflineTileManager) {
+            OfflineTileManagerSheet(
+                regions = navState.cachedRegions,
+                isOnline = navState.isMapNetworkOnline,
+                noticeMessage = navState.tileCacheNotice,
+                userLat = navState.telemetry.latitude,
+                userLon = navState.telemetry.longitude,
+                mapCenterLat = navState.mapCenterLat,
+                mapCenterLon = navState.mapCenterLon,
+                onBack = onCloseOfflineTiles,
+                onRefresh = onRefreshOfflineTiles,
+                onStartCache = onStartOfflineTileCache,
+                onPauseRegion = onPauseOfflineRegion,
+                onResumeRegion = onResumeOfflineRegion,
+                onDeleteRegion = onDeleteOfflineRegion,
+                onViewRegion = onViewOfflineRegion,
+                onDismissNotice = onDismissTileCacheNotice,
+                graphStats = navState.offlineGraphStats,
+                onCacheRoads = onCacheOsmRoads,
             )
         }
 

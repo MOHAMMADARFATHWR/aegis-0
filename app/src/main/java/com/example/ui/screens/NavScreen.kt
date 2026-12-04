@@ -29,26 +29,32 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddLocationAlt
+import androidx.compose.material.icons.filled.AltRoute
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.GpsOff
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Navigation
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -63,43 +69,30 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import com.example.data.NearbyPoiResult
+import com.example.data.OfflineCacheStatus
+import com.example.data.OfflineGraphStats
+import com.example.data.OfflineRegionSummary
+import com.example.data.OsmTileHttpConfig
 import com.example.data.PmTilesValidation
+import com.example.data.RouteCoord
+import com.example.data.WalkingRoute
 import com.example.data.db.TrackPointEntity
 import com.example.data.db.WaypointEntity
 import com.example.hal.CoordinateFormat
 import com.example.hal.GeoMath
 import com.example.ui.components.CompassRingOverlay
+import com.example.ui.components.OfflineVectorMapView
 import com.example.ui.state.TelemetryMode
 import com.example.ui.state.TelemetrySnapshot
 import com.example.ui.theme.AegisShapes
 import com.example.ui.theme.AegisTheme
-import org.json.JSONArray
-import org.json.JSONObject
-import org.maplibre.android.MapLibre
-import org.maplibre.android.camera.CameraPosition
-import org.maplibre.android.camera.CameraUpdateFactory
-import org.maplibre.android.geometry.LatLng
-import org.maplibre.android.maps.MapLibreMap
-import org.maplibre.android.maps.MapView
-import org.maplibre.android.maps.Style
-import org.maplibre.android.style.layers.CircleLayer
-import org.maplibre.android.style.layers.LineLayer
-import org.maplibre.android.style.layers.PropertyFactory.circleColor
-import org.maplibre.android.style.layers.PropertyFactory.circleRadius
-import org.maplibre.android.style.layers.PropertyFactory.lineColor
-import org.maplibre.android.style.layers.PropertyFactory.lineWidth
-import org.maplibre.android.style.sources.GeoJsonSource
 import java.util.Locale
 
 data class ActiveNavigationTarget(
@@ -119,7 +112,7 @@ data class NavUiState(
     val trackPoints: List<TrackPointEntity> = emptyList(),
     val waypoints: List<WaypointEntity> = emptyList(),
     val searchQuery: String = "",
-    val selectedCategory: String? = "water",
+    val selectedCategory: String? = null,
     val nearbyPois: List<NearbyPoiResult> = emptyList(),
     val activeTarget: ActiveNavigationTarget? = null,
     val compassDeclinationDeg: Float? = null,
@@ -128,15 +121,43 @@ data class NavUiState(
     val walkingSpeedMps: Float = 1.3f,
     val isLoadingPois: Boolean = false,
     val poiErrorMessage: String? = null,
+    val followUserLocation: Boolean = true,
+    val cachedStyleJson: String? = null,
+    val cachedRegions: List<OfflineRegionSummary> = emptyList(),
+    val isMapNetworkOnline: Boolean = false,
+    val tileCacheNotice: String? = null,
+    val showOfflineTileManager: Boolean = false,
+    val focusRegionSeq: Int = 0,
+    val focusRegionLat: Double? = null,
+    val focusRegionLon: Double? = null,
+    val mapCenterLat: Double? = null,
+    val mapCenterLon: Double? = null,
+    val rotateMapWithHeading: Boolean = false,
+    val routeStart: RouteCoord? = null,
+    val routeEnd: RouteCoord? = null,
+    val walkingRoute: WalkingRoute? = null,
+    val isCalculatingRoute: Boolean = false,
+    val routeStatusMessage: String? = null,
+    val isPickRoutePointsMode: Boolean = false,
+    val offlineGraphStats: OfflineGraphStats = OfflineGraphStats(),
 )
 
 private val NAV_CATEGORIES = listOf(
+    null to "All",
     "water" to "Water",
     "hospital" to "Hospital",
     "shelter" to "Shelter",
     "ham_repeater" to "Ham RPT",
     "pharmacy" to "Pharmacy",
     "waypoints" to "Waypoints",
+)
+
+private val CUSTOM_POI_CATEGORIES = listOf(
+    "water" to "Water",
+    "hospital" to "Hospital",
+    "shelter" to "Shelter",
+    "ham_repeater" to "Ham RPT",
+    "pharmacy" to "Pharmacy",
 )
 
 @Composable
@@ -155,13 +176,27 @@ fun NavScreen(
     onNavigateToTarget: (ActiveNavigationTarget) -> Unit,
     onDropWaypoint: (name: String, note: String?, lat: Double, lon: Double) -> Unit,
     onOpenProvisioning: () -> Unit,
+    onAddCustomPoi: (name: String, category: String, lat: Double, lon: Double, note: String?) -> Unit = { _, _, _, _, _ -> },
+    onSetFollowUserLocation: (Boolean) -> Unit = {},
+    onToggleMapHeadingUp: () -> Unit = {},
+    onOpenOfflineTiles: () -> Unit = {},
+    onMapCameraCenterChanged: (Double, Double) -> Unit = { _, _ -> },
+    onLocationPermissionGranted: () -> Unit = {},
+    onToggleRoutePickMode: () -> Unit = {},
+    onPickRoutePoint: (Double, Double) -> Unit = { _, _ -> },
+    onSetRouteStart: (Double, Double, String?) -> Unit = { _, _, _ -> },
+    onSetRouteEnd: (Double, Double, String?) -> Unit = { _, _, _ -> },
+    onClearWalkingRoute: () -> Unit = {},
     onExportGpx: () -> String = { "" },
     onImportGpx: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     BackHandler {
-        if (navState.activeTarget != null) onStopNavigation()
-        else onBackToCommand()
+        when {
+            navState.isPickRoutePointsMode -> onToggleRoutePickMode()
+            navState.activeTarget != null || navState.walkingRoute != null -> onStopNavigation()
+            else -> onBackToCommand()
+        }
     }
 
     val colors = AegisTheme.colors
@@ -170,8 +205,11 @@ fun NavScreen(
     val clipboard = LocalClipboardManager.current
 
     var sheetExpanded by remember { mutableStateOf(false) }
-    var recenterTrigger by remember { mutableStateOf(0) }
+    var recenterTrigger by remember { mutableIntStateOf(0) }
+    var zoomDeltaSeq by remember { mutableIntStateOf(0) }
+    var zoomDeltaAmount by remember { mutableDoubleStateOf(0.0) }
     var pendingWaypointCoords by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+    var pendingSaveCategory by remember { mutableStateOf<String?>(null) }
     var gpxNotice by remember { mutableStateOf<String?>(null) }
 
     val exportGpxLauncher = rememberLauncherForActivityResult(
@@ -206,7 +244,9 @@ fun NavScreen(
 
     val fineLocationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
-    ) { /* GnssHal flow observes updated permission automatically on next cycle */ }
+    ) { granted ->
+        if (granted) onLocationPermissionGranted()
+    }
 
     val userLat = navState.telemetry.latitude
     val userLon = navState.telemetry.longitude
@@ -220,21 +260,60 @@ fun NavScreen(
         }
     }
 
+    val usableCachedCount = remember(navState.cachedRegions) {
+        navState.cachedRegions.count { it.isUsableOffline }
+    }
+    val downloadingTilesCount = remember(navState.cachedRegions) {
+        navState.cachedRegions.count { it.status == OfflineCacheStatus.DOWNLOADING }
+    }
+    val activeMapStyleJson = remember(
+        navState.pmTilesValidation,
+        navState.styleJson,
+        navState.cachedStyleJson,
+        navState.isMapNetworkOnline,
+        usableCachedCount,
+    ) {
+        when {
+            navState.pmTilesValidation is PmTilesValidation.Valid && navState.styleJson != null ->
+                navState.styleJson
+            (navState.isMapNetworkOnline || usableCachedCount > 0) && navState.cachedStyleJson != null ->
+                navState.cachedStyleJson
+            else -> null
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(colors.surfaceBase)
             .testTag("nav_screen"),
     ) {
-        // 1. Full-bleed MapLibre PMTiles canvas OR Compass-only tactical grid fallback
-        if (navState.pmTilesValidation is PmTilesValidation.Valid && navState.styleJson != null) {
-            MapLibreOfflineCanvas(
-                styleJson = navState.styleJson,
+        // 1. Full-bleed MapLibre PMTiles / Cached-Region canvas OR Compass-only tactical grid fallback
+        if (activeMapStyleJson != null) {
+            OfflineVectorMapView(
+                styleJson = activeMapStyleJson,
+                nightRedMode = nightRedMode,
                 userLat = userLat,
                 userLon = userLon,
+                userHeadingDeg = navState.telemetry.headingDeg,
+                rotateMapWithHeading = navState.rotateMapWithHeading,
                 waypoints = navState.waypoints,
                 trackPoints = navState.trackPoints,
+                nearbyPois = navState.nearbyPois,
+                activeTarget = navState.activeTarget,
+                walkingRoutePoints = navState.walkingRoute?.points.orEmpty(),
+                routeStart = navState.routeStart,
+                routeEnd = navState.routeEnd,
+                followUserLocation = navState.followUserLocation,
+                onFollowUserLocationChanged = onSetFollowUserLocation,
                 recenterTrigger = recenterTrigger,
+                zoomDeltaSequence = zoomDeltaSeq,
+                zoomDeltaAmount = zoomDeltaAmount,
+                focusTargetSequence = navState.focusRegionSeq,
+                focusLat = navState.focusRegionLat,
+                focusLon = navState.focusRegionLon,
+                onCameraCenterChanged = onMapCameraCenterChanged,
+                onMapTapLatLon = if (navState.isPickRoutePointsMode) onPickRoutePoint else null,
                 onLongPressLatLon = { lat, lon -> pendingWaypointCoords = lat to lon },
                 modifier = Modifier.fillMaxSize(),
             )
@@ -244,6 +323,11 @@ fun NavScreen(
                 userLon = userLon,
                 waypoints = navState.waypoints,
                 trackPoints = navState.trackPoints,
+                nearbyPois = navState.nearbyPois,
+                activeTarget = navState.activeTarget,
+                walkingRoutePoints = navState.walkingRoute?.points.orEmpty(),
+                routeStart = navState.routeStart,
+                routeEnd = navState.routeEnd,
                 onLongPressDropHere = {
                     val lat = userLat ?: 0.0
                     val lon = userLon ?: 0.0
@@ -332,27 +416,70 @@ fun NavScreen(
                     Text("Location denied • Tap to grant", style = type.log, color = colors.error)
                 }
             } else if (navState.pmTilesValidation is PmTilesValidation.Invalid) {
+                val pillText = when {
+                    usableCachedCount > 0 -> "OSM Offline • $usableCachedCount cached area${if (usableCachedCount == 1) "" else "s"}"
+                    navState.isMapNetworkOnline -> "OpenStreetMap (No API key) • Tap to cache"
+                    else -> "Compass-only • Cache OSM tiles or push PMTiles"
+                }
                 Row(
                     modifier = Modifier
                         .defaultMinSize(minHeight = 48.dp)
                         .clip(AegisShapes.Pill)
                         .background(colors.surfaceContainerHigh.copy(alpha = 0.9f))
                         .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.Pill)
-                        .clickable(onClick = onOpenProvisioning)
+                        .clickable {
+                            if (usableCachedCount > 0 || navState.isMapNetworkOnline) {
+                                onOpenOfflineTiles()
+                            } else {
+                                onOpenProvisioning()
+                            }
+                        }
                         .padding(horizontal = 10.dp, vertical = 6.dp)
                         .testTag("nav_missing_tiles_pill"),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Compass-only mode • Push region.pmtiles",
+                        text = pillText,
                         style = type.log,
-                        color = colors.primary,
+                        color = if (usableCachedCount > 0) colors.secondary else colors.primary,
                     )
+                }
+            }
+
+            if (activeMapStyleJson != null) {
+                CompassRingOverlay(
+                    headingDeg = navState.telemetry.headingDeg,
+                    trueNorth = navState.trueNorth,
+                    declinationDeg = navState.compassDeclinationDeg,
+                    declinationUnknown = navState.compassDeclinationUnknown,
+                    calibrationNeeded = navState.telemetry.compassCalNeeded,
+                    targetBearingDeg = targetMetrics?.second,
+                    onToggleTrueMagnetic = onToggleTrueMagnetic,
+                    compact = true,
+                    rotateMapWithHeading = navState.rotateMapWithHeading,
+                    onToggleMapHeadingUp = onToggleMapHeadingUp,
+                )
+
+                if (navState.pmTilesValidation is PmTilesValidation.Invalid) {
+                    Box(
+                        modifier = Modifier
+                            .clip(AegisShapes.Pill)
+                            .background(colors.surfaceBase.copy(alpha = 0.80f))
+                            .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.Pill)
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                            .testTag("osm_attribution_badge"),
+                    ) {
+                        Text(
+                            text = OsmTileHttpConfig.OSM_ATTRIBUTION,
+                            style = type.log,
+                            color = colors.textSecondary,
+                        )
+                    }
                 }
             }
         }
 
-        // 3. Top-right Map Action Buttons ([⌖], [●REC], [Backtrack], [+WP])
+        // 3. Top-right Map Action Buttons ([⌖], [Tiles], [+/-], [●REC], [Backtrack], [+WP])
         Column(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -362,11 +489,59 @@ fun NavScreen(
         ) {
             NavActionButton(
                 icon = Icons.Filled.MyLocation,
-                label = "Center",
-                active = false,
+                label = if (navState.followUserLocation) "Follow ON" else "Center",
+                active = navState.followUserLocation,
+                activeColor = colors.secondary,
                 testTag = "nav_recenter_button",
-                onClick = { recenterTrigger++ },
+                onClick = {
+                    onSetFollowUserLocation(true)
+                    recenterTrigger++
+                },
             )
+            NavActionButton(
+                icon = Icons.Filled.Download,
+                label = when {
+                    downloadingTilesCount > 0 -> "Caching…"
+                    usableCachedCount > 0 -> "Tiles ($usableCachedCount)"
+                    else -> "Tiles"
+                },
+                active = downloadingTilesCount > 0,
+                activeColor = colors.primary,
+                testTag = "nav_offline_tiles_button",
+                onClick = onOpenOfflineTiles,
+            )
+            NavActionButton(
+                icon = Icons.Filled.AltRoute,
+                label = if (navState.isPickRoutePointsMode) "Tap A→B" else "Walk A→B",
+                active = navState.isPickRoutePointsMode || navState.walkingRoute != null,
+                activeColor = colors.secondary,
+                testTag = "nav_route_mode_button",
+                onClick = onToggleRoutePickMode,
+            )
+            if (activeMapStyleJson != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    NavActionButton(
+                        icon = Icons.Filled.Add,
+                        label = "+",
+                        active = false,
+                        testTag = "nav_zoom_in_button",
+                        onClick = {
+                            zoomDeltaAmount = 1.0
+                            zoomDeltaSeq++
+                        },
+                    )
+                    NavActionButton(
+                        icon = Icons.Filled.Remove,
+                        label = "-",
+                        active = false,
+                        testTag = "nav_zoom_out_button",
+                        onClick = {
+                            zoomDeltaAmount = -1.0
+                            zoomDeltaSeq++
+                        },
+                    )
+                }
+            }
             NavActionButton(
                 icon = Icons.Filled.FiberManualRecord,
                 label = if (navState.isRecordingTrack) "REC ON" else "REC",
@@ -391,33 +566,84 @@ fun NavScreen(
                     label = "+WP",
                     active = false,
                     testTag = "nav_drop_waypoint_button",
-                    onClick = { pendingWaypointCoords = userLat to userLon },
+                    onClick = {
+                        pendingSaveCategory = null
+                        pendingWaypointCoords = userLat to userLon
+                    },
                 )
             }
         }
 
-        // 4. Floating Tilt-Compensated Compass Ring Overlay
-        CompassRingOverlay(
-            headingDeg = navState.telemetry.headingDeg,
-            trueNorth = navState.trueNorth,
-            declinationDeg = navState.compassDeclinationDeg,
-            declinationUnknown = navState.compassDeclinationUnknown,
-            calibrationNeeded = navState.telemetry.compassCalNeeded,
-            targetBearingDeg = targetMetrics?.second,
-            onToggleTrueMagnetic = onToggleTrueMagnetic,
-            modifier = Modifier
-                .align(Alignment.Center)
-                .padding(bottom = 140.dp),
-        )
+        // 4. Floating Tilt-Compensated Compass Ring Overlay (centered in compass-only fallback mode)
+        if (activeMapStyleJson == null) {
+            CompassRingOverlay(
+                headingDeg = navState.telemetry.headingDeg,
+                trueNorth = navState.trueNorth,
+                declinationDeg = navState.compassDeclinationDeg,
+                declinationUnknown = navState.compassDeclinationUnknown,
+                calibrationNeeded = navState.telemetry.compassCalNeeded,
+                targetBearingDeg = targetMetrics?.second,
+                onToggleTrueMagnetic = onToggleTrueMagnetic,
+                compact = false,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(bottom = 140.dp),
+            )
+        }
 
-        // 5. Active Navigation HUD (when navigating to POI / Waypoint / Backtrack)
-        if (navState.activeTarget != null) {
+        if (navState.isPickRoutePointsMode) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 74.dp, start = 16.dp, end = 16.dp)
+                    .clip(AegisShapes.Pill)
+                    .background(colors.surfaceContainerHigh.copy(alpha = 0.95f))
+                    .border(AegisShapes.BorderWidth, colors.secondary, AegisShapes.Pill)
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                    .testTag("nav_route_pick_banner"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(Icons.Filled.AltRoute, contentDescription = null, tint = colors.secondary, modifier = Modifier.size(16.dp))
+                Text(
+                    text = if (navState.routeStart == null) {
+                        "Tap Start (A) on map"
+                    } else {
+                        "Tap Destination (B) on map"
+                    },
+                    style = type.log.copy(fontWeight = FontWeight.Bold),
+                    color = colors.secondary,
+                )
+                IconButton(
+                    onClick = onToggleRoutePickMode,
+                    modifier = Modifier.size(28.dp),
+                ) {
+                    Icon(Icons.Filled.Close, contentDescription = "Cancel point selection", tint = colors.textSecondary, modifier = Modifier.size(16.dp))
+                }
+            }
+        }
+
+        // 5. Active Navigation HUD (when navigating or displaying OSM A* walking route)
+        val hasRouteOverlayState = navState.activeTarget != null ||
+            navState.walkingRoute != null ||
+            navState.isCalculatingRoute ||
+            !navState.routeStatusMessage.isNullOrBlank() ||
+            navState.routeStart != null
+        if (hasRouteOverlayState) {
             ActiveNavigationHud(
                 target = navState.activeTarget,
                 distanceAndBearing = targetMetrics,
                 deviceHeadingDeg = navState.telemetry.headingDeg,
                 walkingSpeedMps = navState.walkingSpeedMps,
-                onStop = onStopNavigation,
+                walkingRoute = navState.walkingRoute,
+                routeStart = navState.routeStart,
+                routeEnd = navState.routeEnd,
+                isCalculatingRoute = navState.isCalculatingRoute,
+                routeStatusMessage = navState.routeStatusMessage,
+                onStop = {
+                    onClearWalkingRoute()
+                    onStopNavigation()
+                },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(horizontal = 12.dp)
@@ -504,7 +730,7 @@ fun NavScreen(
                             )
                             .clickable { onSelectCategory(key) }
                             .padding(horizontal = 12.dp, vertical = 8.dp)
-                            .testTag("nav_cat_$key"),
+                            .testTag("nav_cat_${key ?: "all"}"),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
@@ -516,7 +742,7 @@ fun NavScreen(
                 }
             }
 
-            val listHeight = if (sheetExpanded) 210.dp else 72.dp
+            val listHeight = if (sheetExpanded) 220.dp else 88.dp
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -579,22 +805,76 @@ fun NavScreen(
                 } else {
                     val filteredPois = navState.nearbyPois.filter {
                         navState.searchQuery.isBlank() ||
-                            it.name.contains(navState.searchQuery, ignoreCase = true)
+                            it.name.contains(navState.searchQuery, ignoreCase = true) ||
+                            it.category.contains(navState.searchQuery, ignoreCase = true)
                     }
-                    if (filteredPois.isEmpty()) {
+                    if (navState.isLoadingPois && filteredPois.isEmpty()) {
                         item {
-                            Text(
-                                text = navState.poiErrorMessage
-                                    ?: "No POIs in range. Push aegis_intel.db via Provisioning.",
-                                style = type.label,
-                                color = colors.textSecondary,
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    color = colors.primary,
+                                    strokeWidth = 2.dp,
+                                )
+                                Text(
+                                    text = "Loading nearby offline POIs…",
+                                    style = type.label,
+                                    color = colors.textSecondary,
+                                )
+                            }
+                        }
+                    } else if (filteredPois.isEmpty()) {
+                        item {
+                            val emptyMsg = when {
+                                userLat == null || userLon == null ->
+                                    "Waiting for GNSS fix to locate nearby POIs…"
+                                navState.searchQuery.isNotBlank() ->
+                                    "No matching POIs for \"${navState.searchQuery}\"."
+                                else ->
+                                    navState.poiErrorMessage
+                                        ?: "No POIs within 50 km. Tap + Add POI or push intel/aegis_intel.db."
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = emptyMsg,
+                                    style = type.label,
+                                    color = colors.textSecondary,
+                                )
+                                if (userLat != null && userLon != null) {
+                                    TextButton(
+                                        onClick = {
+                                            pendingSaveCategory = navState.selectedCategory ?: "water"
+                                            pendingWaypointCoords = userLat to userLon
+                                        },
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("nav_add_poi_button"),
+                                    ) {
+                                        Text(
+                                            "+ Add Offline POI Here",
+                                            style = type.log.copy(fontWeight = FontWeight.Bold),
+                                            color = colors.primary,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     } else {
                         items(filteredPois, key = { "poi_${it.id}" }) { poi ->
+                            val catPrefix = if (navState.selectedCategory == null) {
+                                "${formatPoiCategory(poi.category)} • "
+                            } else {
+                                ""
+                            }
                             PoiResultRow(
                                 name = poi.name,
-                                subtitle = "${formatDist(poi.distanceMeters)} • ${poi.bearingDeg.toInt()}° ${poi.cardinal}",
+                                subtitle = "$catPrefix${formatDist(poi.distanceMeters)} • ${poi.bearingDeg.toInt()}° ${poi.cardinal}",
                                 onNavigate = {
                                     onNavigateToTarget(ActiveNavigationTarget(poi.name, poi.lat, poi.lon))
                                 },
@@ -610,10 +890,30 @@ fun NavScreen(
         DropWaypointDialog(
             lat = wpLat,
             lon = wpLon,
-            onDismiss = { pendingWaypointCoords = null },
-            onSave = { name, note ->
-                onDropWaypoint(name, note, wpLat, wpLon)
+            initialCategory = pendingSaveCategory,
+            hasRouteStart = navState.routeStart != null,
+            onDismiss = {
                 pendingWaypointCoords = null
+                pendingSaveCategory = null
+            },
+            onSetRouteStart = {
+                onSetRouteStart(wpLat, wpLon, "Point A")
+                pendingWaypointCoords = null
+                pendingSaveCategory = null
+            },
+            onWalkHere = {
+                onSetRouteEnd(wpLat, wpLon, "Map Target")
+                pendingWaypointCoords = null
+                pendingSaveCategory = null
+            },
+            onSave = { name, note, category ->
+                if (category == null) {
+                    onDropWaypoint(name, note, wpLat, wpLon)
+                } else {
+                    onAddCustomPoi(name, category, wpLat, wpLon, note)
+                }
+                pendingWaypointCoords = null
+                pendingSaveCategory = null
             },
         )
     }
@@ -661,10 +961,15 @@ private fun PoiResultRow(
 
 @Composable
 private fun ActiveNavigationHud(
-    target: ActiveNavigationTarget,
+    target: ActiveNavigationTarget?,
     distanceAndBearing: Pair<Double, Double>?,
     deviceHeadingDeg: Double?,
     walkingSpeedMps: Float,
+    walkingRoute: WalkingRoute? = null,
+    routeStart: RouteCoord? = null,
+    routeEnd: RouteCoord? = null,
+    isCalculatingRoute: Boolean = false,
+    routeStatusMessage: String? = null,
     onStop: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -701,27 +1006,77 @@ private fun ActiveNavigationHud(
                 drawPath(arrow, color = colors.primary)
             }
         }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = if (target.isBacktrack) "BACKTRACK: ${target.label}" else "NAV: ${target.label}",
-                style = type.label.copy(fontWeight = FontWeight.Bold),
-                color = colors.primary,
-            )
-            val etaStr = if (distM != null && walkingSpeedMps > 0.1f) {
-                val mins = ((distM / walkingSpeedMps) / 60.0).toInt().coerceAtLeast(1)
-                " • ETA ~${mins}m"
-            } else {
-                ""
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            val headerTitle = when {
+                target?.isBacktrack == true -> "BACKTRACK: ${target.label}"
+                walkingRoute != null -> {
+                    val modeTag = if (walkingRoute.usedOfflineCache) "OFFLINE OSM WALK" else "OSM WALK"
+                    val destName = target?.label ?: routeEnd?.label ?: "Point B"
+                    "$modeTag: ${routeStart?.label ?: "A"} → $destName"
+                }
+                target != null -> "NAV: ${target.label}"
+                routeStart != null -> "ROUTE START SET (${routeStart.label ?: "Point A"})"
+                else -> "WALKING ROUTE"
             }
             Text(
-                text = if (distM != null && targetBearing != null) {
-                    "${formatDist(distM)} @ ${targetBearing.toInt()}° ${GeoMath.cardinalDirection(targetBearing)}$etaStr"
-                } else {
-                    "Waiting for GNSS fix…"
-                },
-                style = type.telemetryMedium,
-                color = colors.textPrimary,
+                text = headerTitle,
+                style = type.label.copy(fontWeight = FontWeight.Bold),
+                color = if (walkingRoute != null) colors.secondary else colors.primary,
             )
+
+            if (isCalculatingRoute) {
+                Text(
+                    text = "Calculating offline A* walking path…",
+                    style = type.log,
+                    color = colors.textPrimary,
+                )
+            } else if (walkingRoute != null) {
+                val mins = (walkingRoute.estimatedDurationSeconds / 60L).toInt().coerceAtLeast(1)
+                val bearingPart = targetBearing?.let { " • ${it.toInt()}° ${GeoMath.cardinalDirection(it)}" }.orEmpty()
+                Text(
+                    text = "${formatDist(walkingRoute.distanceMeters)} • Walk ~${mins}m$bearingPart",
+                    style = type.telemetryMedium,
+                    color = colors.textPrimary,
+                )
+                if (walkingRoute.streetNames.isNotEmpty()) {
+                    Text(
+                        text = "Via ${walkingRoute.streetNames.take(3).joinToString(" → ")}",
+                        style = type.log,
+                        color = colors.textSecondary,
+                    )
+                }
+            } else if (target != null) {
+                val etaStr = if (distM != null && walkingSpeedMps > 0.1f) {
+                    val mins = ((distM / walkingSpeedMps) / 60.0).toInt().coerceAtLeast(1)
+                    " • ETA ~${mins}m"
+                } else {
+                    ""
+                }
+                Text(
+                    text = if (distM != null && targetBearing != null) {
+                        "${formatDist(distM)} @ ${targetBearing.toInt()}° ${GeoMath.cardinalDirection(targetBearing)}$etaStr"
+                    } else {
+                        "Waiting for GNSS fix…"
+                    },
+                    style = type.telemetryMedium,
+                    color = colors.textPrimary,
+                )
+            } else if (routeStart != null) {
+                Text(
+                    text = "Select Destination (B) via Walk A→B or long-press map",
+                    style = type.log,
+                    color = colors.textSecondary,
+                )
+            }
+
+            if (!routeStatusMessage.isNullOrBlank()) {
+                Text(
+                    text = routeStatusMessage,
+                    style = type.log,
+                    color = colors.warning,
+                    modifier = Modifier.testTag("nav_route_status_message"),
+                )
+            }
         }
         IconButton(onClick = onStop, modifier = Modifier.size(48.dp).testTag("stop_navigation_button")) {
             Icon(Icons.Filled.Close, contentDescription = "Stop navigation", tint = colors.error)
@@ -777,6 +1132,11 @@ private fun CompassGridFallbackCanvas(
     userLon: Double?,
     waypoints: List<WaypointEntity>,
     trackPoints: List<TrackPointEntity>,
+    nearbyPois: List<NearbyPoiResult>,
+    activeTarget: ActiveNavigationTarget?,
+    walkingRoutePoints: List<RouteCoord> = emptyList(),
+    routeStart: RouteCoord? = null,
+    routeEnd: RouteCoord? = null,
     onLongPressDropHere: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -802,213 +1162,58 @@ private fun CompassGridFallbackCanvas(
 
         val cx = size.width / 2f
         val cy = size.height / 2f
-        if (userLat != null && userLon != null) {
-            // Project waypoints and track points relative to user at ~1 px per 2 meters
+        val anchorLat = userLat ?: routeStart?.lat ?: activeTarget?.lat
+        val anchorLon = userLon ?: routeStart?.lon ?: activeTarget?.lon
+        if (anchorLat != null && anchorLon != null) {
             val scaleM = 2.0
+            val cosLat = kotlin.math.cos(Math.toRadians(anchorLat))
             val trackPath = Path()
             trackPoints.forEachIndexed { idx, pt ->
-                val dx = ((pt.lon - userLon) * 111_320.0 * kotlin.math.cos(Math.toRadians(userLat)) / scaleM).toFloat()
-                val dy = (-(pt.lat - userLat) * 111_320.0 / scaleM).toFloat()
+                val dx = ((pt.lon - anchorLon) * 111_320.0 * cosLat / scaleM).toFloat()
+                val dy = (-(pt.lat - anchorLat) * 111_320.0 / scaleM).toFloat()
                 val p = Offset(cx + dx, cy + dy)
                 if (idx == 0) trackPath.moveTo(p.x, p.y) else trackPath.lineTo(p.x, p.y)
             }
             if (trackPoints.size >= 2) {
                 drawPath(trackPath, color = colors.primary, style = Stroke(width = 3.dp.toPx()))
             }
+            if (walkingRoutePoints.size >= 2) {
+                val routePath = Path()
+                walkingRoutePoints.forEachIndexed { idx, pt ->
+                    val dx = ((pt.lon - anchorLon) * 111_320.0 * cosLat / scaleM).toFloat()
+                    val dy = (-(pt.lat - anchorLat) * 111_320.0 / scaleM).toFloat()
+                    val p = Offset(cx + dx, cy + dy)
+                    if (idx == 0) routePath.moveTo(p.x, p.y) else routePath.lineTo(p.x, p.y)
+                }
+                drawPath(routePath, color = colors.secondary, style = Stroke(width = 4.dp.toPx()))
+            }
+            listOfNotNull(routeStart, routeEnd).forEach { ep ->
+                val dx = ((ep.lon - anchorLon) * 111_320.0 * cosLat / scaleM).toFloat()
+                val dy = (-(ep.lat - anchorLat) * 111_320.0 / scaleM).toFloat()
+                drawCircle(colors.secondary, radius = 7.dp.toPx(), center = Offset(cx + dx, cy + dy))
+            }
+            if (activeTarget != null) {
+                val tx = ((activeTarget.lon - anchorLon) * 111_320.0 * cosLat / scaleM).toFloat()
+                val ty = (-(activeTarget.lat - anchorLat) * 111_320.0 / scaleM).toFloat()
+                if (walkingRoutePoints.size < 2) {
+                    drawLine(colors.error, Offset(cx, cy), Offset(cx + tx, cy + ty), strokeWidth = 2.dp.toPx())
+                }
+                drawCircle(colors.error, radius = 8.dp.toPx(), center = Offset(cx + tx, cy + ty))
+            }
+            nearbyPois.forEach { poi ->
+                val dx = ((poi.lon - anchorLon) * 111_320.0 * cosLat / scaleM).toFloat()
+                val dy = (-(poi.lat - anchorLat) * 111_320.0 / scaleM).toFloat()
+                drawCircle(colors.textSecondary, radius = 4.dp.toPx(), center = Offset(cx + dx, cy + dy))
+            }
             waypoints.forEach { wp ->
-                val dx = ((wp.lon - userLon) * 111_320.0 * kotlin.math.cos(Math.toRadians(userLat)) / scaleM).toFloat()
-                val dy = (-(wp.lat - userLat) * 111_320.0 / scaleM).toFloat()
+                val dx = ((wp.lon - anchorLon) * 111_320.0 * cosLat / scaleM).toFloat()
+                val dy = (-(wp.lat - anchorLat) * 111_320.0 / scaleM).toFloat()
                 drawCircle(colors.primary, radius = 6.dp.toPx(), center = Offset(cx + dx, cy + dy))
             }
-            drawCircle(colors.secondary, radius = 9.dp.toPx(), center = Offset(cx, cy))
-        }
-    }
-}
-
-@Composable
-private fun MapLibreOfflineCanvas(
-    styleJson: String,
-    userLat: Double?,
-    userLon: Double?,
-    waypoints: List<WaypointEntity>,
-    trackPoints: List<TrackPointEntity>,
-    recenterTrigger: Int,
-    onLongPressLatLon: (Double, Double) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-
-    remember(context) {
-        MapLibre.getInstance(context.applicationContext)
-        true
-    }
-
-    val mapView = remember {
-        MapView(context).apply { onCreate(null) }
-    }
-    var mapRef by remember { mutableStateOf<MapLibreMap?>(null) }
-    var lastLoadedStyleJson by remember { mutableStateOf<String?>(null) }
-
-    DisposableEffect(lifecycleOwner, mapView) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_START -> mapView.onStart()
-                Lifecycle.Event.ON_RESUME -> mapView.onResume()
-                Lifecycle.Event.ON_PAUSE -> mapView.onPause()
-                Lifecycle.Event.ON_STOP -> mapView.onStop()
-                Lifecycle.Event.ON_DESTROY -> mapView.onDestroy()
-                else -> Unit
+            if (userLat != null && userLon != null) {
+                drawCircle(colors.secondary, radius = 9.dp.toPx(), center = Offset(cx, cy))
             }
         }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            mapView.onDestroy()
-        }
-    }
-
-    AndroidView(
-        factory = {
-            mapView.apply {
-                getMapAsync { map ->
-                    mapRef = map
-                    map.addOnMapLongClickListener { latLng ->
-                        onLongPressLatLon(latLng.latitude, latLng.longitude)
-                        true
-                    }
-                    lastLoadedStyleJson = styleJson
-                    map.setStyle(Style.Builder().fromJson(styleJson)) { style ->
-                        updateOverlaySources(style, userLat, userLon, waypoints, trackPoints)
-                    }
-                    if (userLat != null && userLon != null) {
-                        map.cameraPosition = CameraPosition.Builder()
-                            .target(LatLng(userLat, userLon))
-                            .zoom(14.5)
-                            .build()
-                    }
-                }
-            }
-        },
-        update = {
-            mapRef?.let { map ->
-                if (lastLoadedStyleJson != styleJson) {
-                    lastLoadedStyleJson = styleJson
-                    map.setStyle(Style.Builder().fromJson(styleJson)) { style ->
-                        updateOverlaySources(style, userLat, userLon, waypoints, trackPoints)
-                    }
-                } else {
-                    map.getStyle { style ->
-                        updateOverlaySources(style, userLat, userLon, waypoints, trackPoints)
-                    }
-                }
-                if (recenterTrigger > 0 && userLat != null && userLon != null) {
-                    map.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(userLat, userLon), 15.0))
-                }
-            }
-        },
-        modifier = modifier,
-    )
-}
-
-private fun updateOverlaySources(
-    style: Style,
-    userLat: Double?,
-    userLon: Double?,
-    waypoints: List<WaypointEntity>,
-    trackPoints: List<TrackPointEntity>,
-) {
-    val userGeoJson = buildString {
-        append("""{"type":"FeatureCollection","features":[""")
-        if (userLat != null && userLon != null) {
-            append("""{"type":"Feature","geometry":{"type":"Point","coordinates":[$userLon,$userLat]}}""")
-        }
-        append("]}")
-    }
-    val userSource = style.getSourceAs<GeoJsonSource>("aegis_user_src")
-    if (userSource != null) {
-        userSource.setGeoJson(userGeoJson)
-    } else {
-        style.addSource(GeoJsonSource("aegis_user_src", userGeoJson))
-        style.addLayer(
-            CircleLayer("aegis_user_layer", "aegis_user_src").withProperties(
-                circleRadius(7f),
-                circleColor("#10B981"),
-            ),
-        )
-    }
-
-    val wpFeatures = JSONArray().apply {
-        waypoints.forEach { wp ->
-            put(
-                JSONObject().apply {
-                    put("type", "Feature")
-                    put(
-                        "geometry",
-                        JSONObject().apply {
-                            put("type", "Point")
-                            put("coordinates", JSONArray().put(wp.lon).put(wp.lat))
-                        },
-                    )
-                },
-            )
-        }
-    }
-    val wpGeoJson = JSONObject().apply {
-        put("type", "FeatureCollection")
-        put("features", wpFeatures)
-    }.toString()
-    val wpSource = style.getSourceAs<GeoJsonSource>("aegis_wp_src")
-    if (wpSource != null) {
-        wpSource.setGeoJson(wpGeoJson)
-    } else {
-        style.addSource(GeoJsonSource("aegis_wp_src", wpGeoJson))
-        style.addLayer(
-            CircleLayer("aegis_wp_layer", "aegis_wp_src").withProperties(
-                circleRadius(6f),
-                circleColor("#F59E0B"),
-            ),
-        )
-    }
-
-    val trackCoords = JSONArray().apply {
-        trackPoints.forEach { pt ->
-            put(JSONArray().put(pt.lon).put(pt.lat))
-        }
-    }
-    val trackGeoJson = JSONObject().apply {
-        put("type", "FeatureCollection")
-        put(
-            "features",
-            if (trackPoints.size >= 2) {
-                JSONArray().put(
-                    JSONObject().apply {
-                        put("type", "Feature")
-                        put(
-                            "geometry",
-                            JSONObject().apply {
-                                put("type", "LineString")
-                                put("coordinates", trackCoords)
-                            },
-                        )
-                    },
-                )
-            } else {
-                JSONArray()
-            },
-        )
-    }.toString()
-    val trackSource = style.getSourceAs<GeoJsonSource>("aegis_track_src")
-    if (trackSource != null) {
-        trackSource.setGeoJson(trackGeoJson)
-    } else {
-        style.addSource(GeoJsonSource("aegis_track_src", trackGeoJson))
-        style.addLayer(
-            LineLayer("aegis_track_layer", "aegis_track_src").withProperties(
-                lineColor("#F59E0B"),
-                lineWidth(3f),
-            ),
-        )
     }
 }
 
@@ -1016,18 +1221,63 @@ private fun updateOverlaySources(
 private fun DropWaypointDialog(
     lat: Double,
     lon: Double,
+    initialCategory: String?,
+    hasRouteStart: Boolean = false,
     onDismiss: () -> Unit,
-    onSave: (String, String?) -> Unit,
+    onSetRouteStart: () -> Unit = {},
+    onWalkHere: () -> Unit = {},
+    onSave: (String, String?, String?) -> Unit,
 ) {
-    var name by remember { mutableStateOf("WP-${System.currentTimeMillis() % 1000}") }
+    val colors = AegisTheme.colors
+    val type = AegisTheme.typography
+    var selectedCategory by remember(initialCategory) { mutableStateOf(initialCategory) }
+    var name by remember(initialCategory) {
+        mutableStateOf(
+            if (initialCategory == null) "WP-${System.currentTimeMillis() % 1000}"
+            else "POI-${System.currentTimeMillis() % 1000}",
+        )
+    }
     var note by remember { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Drop Encrypted Waypoint") },
+        title = {
+            Text(if (selectedCategory == null) "Drop Encrypted Waypoint" else "Save Offline POI")
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(GeoMath.formatDecimalDegrees(lat, lon), style = AegisTheme.typography.log)
+                Text(GeoMath.formatDecimalDegrees(lat, lon), style = type.log)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    val options = listOf<Pair<String?, String>>(null to "Waypoint") + CUSTOM_POI_CATEGORIES
+                    options.forEach { (catKey, label) ->
+                        val active = selectedCategory == catKey
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 40.dp)
+                                .clip(AegisShapes.Pill)
+                                .background(if (active) colors.primaryTint else colors.surfaceContainerHigh)
+                                .border(
+                                    AegisShapes.BorderWidth,
+                                    if (active) colors.primary else colors.outlineSubtle,
+                                    AegisShapes.Pill,
+                                )
+                                .clickable { selectedCategory = catKey }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = label,
+                                style = type.log.copy(fontWeight = FontWeight.Bold),
+                                color = if (active) colors.primary else colors.textPrimary,
+                            )
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it.take(64) },
@@ -1039,10 +1289,37 @@ private fun DropWaypointDialog(
                     onValueChange = { note = it.take(240) },
                     label = { Text("Note (optional)") },
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    TextButton(
+                        onClick = onSetRouteStart,
+                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("dialog_set_route_start"),
+                    ) {
+                        Text("Set Route A", style = type.log.copy(fontWeight = FontWeight.Bold), color = colors.secondary)
+                    }
+                    TextButton(
+                        onClick = onWalkHere,
+                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("dialog_walk_here"),
+                    ) {
+                        Text(
+                            text = if (hasRouteStart) "Route A→Here" else "Walk Here (A*)",
+                            style = type.log.copy(fontWeight = FontWeight.Bold),
+                            color = colors.primary,
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
-            TextButton(onClick = { if (name.isNotBlank()) onSave(name.trim(), note.trim().ifBlank { null }) }) {
+            TextButton(
+                onClick = {
+                    if (name.isNotBlank()) {
+                        onSave(name.trim(), note.trim().ifBlank { null }, selectedCategory)
+                    }
+                },
+            ) {
                 Text("Save")
             }
         },
@@ -1050,6 +1327,15 @@ private fun DropWaypointDialog(
             TextButton(onClick = onDismiss) { Text("Cancel") }
         },
     )
+}
+
+private fun formatPoiCategory(category: String): String = when (category.lowercase()) {
+    "water" -> "WATER"
+    "hospital" -> "HOSPITAL"
+    "shelter" -> "SHELTER"
+    "ham_repeater" -> "HAM RPT"
+    "pharmacy" -> "PHARMACY"
+    else -> category.uppercase()
 }
 
 private fun formatDist(meters: Double): String {

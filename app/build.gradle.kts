@@ -122,8 +122,9 @@ dependencies {
   implementation(libs.androidx.sqlite)
   implementation(libs.maplibre.sdk)
 
-  // Phase 4: Mesh Transport + Crypto
+  // Phase 4: Mesh Transport + Crypto + Fused Location
   implementation(libs.play.services.nearby)
+  implementation(libs.play.services.location)
   implementation(libs.tink.android)
 
   // Cloud inference libraries remain disabled. Networking is used only by the explicit model downloader.
@@ -134,7 +135,7 @@ dependencies {
   // implementation(libs.firebase.appcheck.debug)
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
-  // implementation(libs.okhttp)
+  implementation(libs.okhttp)
   // implementation(libs.retrofit)
   // "ksp"(libs.moshi.kotlin.codegen)
 

@@ -33,11 +33,18 @@ import com.example.data.GemmaDownloadService
 import com.example.data.GemmaModelCatalog
 import com.example.data.ModelDownloadStatus
 import com.example.data.ManualVaultRepository
+import com.example.data.OfflineAreaRequest
 import com.example.data.OfflineMapRepo
+import com.example.data.OfflineRegionSummary
+import com.example.data.OfflineTileDownloadService
+import com.example.data.OfflineTileManager
+import com.example.data.OsmGraphRepository
+import com.example.data.OsmRouteResult
 import com.example.data.PinUnlockOutcome
 import com.example.data.PmTilesValidation
 import com.example.data.ProvisioningRepository
 import com.example.data.RfIntelRepository
+import com.example.data.RouteCoord
 import com.example.data.SecurityHardeningManager
 import com.example.data.ShellPreferences
 import com.example.data.VaultIndexForegroundService
@@ -63,6 +70,9 @@ import com.example.mesh.MeshChannel
 import com.example.mesh.MeshForegroundService
 import com.example.mesh.MeshRepository
 import com.example.mesh.MeshTransportFactory
+import com.example.mesh.NearbySosBeaconManager
+import com.example.mesh.SosEmergencyPacket
+import com.example.mesh.SosEmergencyType
 import com.example.mesh.SosPayload
 import com.example.mesh.SosState
 import com.example.mesh.SosStateMachine
@@ -101,8 +111,20 @@ class AegisCommandViewModel @JvmOverloads constructor(
         OfflineMapRepo(application, db, provisioningRepo)
     }.getOrNull()
 
+    private val offlineTileManager: OfflineTileManager? = runCatching {
+        OfflineTileManager.getInstance(application)
+    }.getOrNull()
+
+    private val osmGraphRepo: OsmGraphRepository? = runCatching {
+        OsmGraphRepository.getInstance(application)
+    }.getOrNull()
+
     private val meshRepo: MeshRepository? = runCatching {
         MeshRepository.getOrCreate(application)
+    }.getOrNull()
+
+    private val nearbySosManager: NearbySosBeaconManager? = runCatching {
+        NearbySosBeaconManager.getInstance(application)
     }.getOrNull()
 
     private val rfScanHal = RfScanHal(application)
@@ -200,19 +222,26 @@ class AegisCommandViewModel @JvmOverloads constructor(
         },
         onTransmitSos = { payload ->
             val repo = meshRepo
+            val sosPacket = SosEmergencyPacket.fromSosPayload(
+                payload = payload,
+                callsign = repo?.crypto?.identity?.shortCallsign() ?: _meshState.value.localCallsign,
+                emergencyType = _meshState.value.sosEmergencyType,
+            )
+            runCatching { nearbySosManager?.publishEmergencyPacket(sosPacket) }
             if (repo == null) {
+                runCatching { MeshForegroundService.startSosBroadcast(getApplication(), sosPacket) }
                 0
             } else {
                 repo.queueOutboundMessage(
                     channel = MeshChannel.PUBLIC,
-                    text = payload.formatWireText(),
+                    text = sosPacket.formatWireSummary(),
                     priority = "sos",
                     lat = payload.lat,
                     lon = payload.lon,
                     accuracyM = payload.accuracyMeters,
                     batteryPct = payload.batteryPct,
                 )
-                MeshForegroundService.syncWithRfState(getApplication())
+                runCatching { MeshForegroundService.startSosBroadcast(getApplication(), sosPacket) }
                 repo.livePeers.value.size
             }
         },
@@ -230,6 +259,8 @@ class AegisCommandViewModel @JvmOverloads constructor(
     private val cachedHashes = mutableMapOf<String, String>()
     private var activeTurnJob: Job? = null
     private var gnssObserverJob: Job? = null
+    private var poiQueryJob: Job? = null
+    private var routeJob: Job? = null
     private var morseJob: Job? = null
     private var lowLightPromptShown = false
 
@@ -253,6 +284,12 @@ class AegisCommandViewModel @JvmOverloads constructor(
         refreshSystemReadings()
         refreshProvisioningAssets()
         observeModelDownload()
+        observeOfflineTileManager()
+        observeOsmGraphStats()
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { offlineMapRepo?.ensureStarterPoisSeeded() }
+            runCatching { osmGraphRepo?.refreshStats() }
+        }
         refreshNavMapPack()
         observeCompassHal()
         observeGnssHal(_uiState.value.powerProfile)
@@ -264,6 +301,7 @@ class AegisCommandViewModel @JvmOverloads constructor(
         restorePersistedSosIfActive()
         if (!prefs.isRfSilent()) {
             runCatching { MeshForegroundService.syncWithRfState(application) }
+            runCatching { nearbySosManager?.ensureSubscriptionsActive() }
         }
         registerAmbientLightIfAvailable()
         autoInitializeModelIfReady()
@@ -516,8 +554,53 @@ class AegisCommandViewModel @JvmOverloads constructor(
         }
     }
 
+    private fun observeOfflineTileManager() {
+        val mgr = offlineTileManager ?: return
+        runCatching { mgr.ensureNetworkObserver() }
+        runCatching { mgr.refreshRegions() }
+        viewModelScope.launch {
+            runCatching {
+                mgr.regionsFlow.collect { regions ->
+                    _navState.update { it.copy(cachedRegions = regions) }
+                }
+            }
+        }
+        viewModelScope.launch {
+            runCatching {
+                mgr.isOnlineFlow.collect { online ->
+                    _navState.update { it.copy(isMapNetworkOnline = online) }
+                }
+            }
+        }
+        viewModelScope.launch {
+            runCatching {
+                mgr.lastNoticeFlow.collect { notice ->
+                    _navState.update { it.copy(tileCacheNotice = notice) }
+                }
+            }
+        }
+    }
+
+    private fun observeOsmGraphStats() {
+        val repo = osmGraphRepo ?: return
+        viewModelScope.launch {
+            runCatching {
+                repo.graphStatsFlow.collect { stats ->
+                    _navState.update { it.copy(offlineGraphStats = stats) }
+                }
+            }
+        }
+    }
+
     fun refreshNavMapPack() {
-        val repo = offlineMapRepo ?: return
+        val cachedStyle = runCatching {
+            offlineTileManager?.loadCachedStyleJson(_uiState.value.nightRedMode)
+        }.getOrNull()
+        val repo = offlineMapRepo
+        if (repo == null) {
+            _navState.update { it.copy(cachedStyleJson = cachedStyle) }
+            return
+        }
         val validation = runCatching { repo.validatePmTiles() }
             .getOrElse { PmTilesValidation.Invalid("PMTiles validation error") }
         val styleJson = if (validation is PmTilesValidation.Valid) {
@@ -531,6 +614,7 @@ class AegisCommandViewModel @JvmOverloads constructor(
             it.copy(
                 pmTilesValidation = validation,
                 styleJson = styleJson,
+                cachedStyleJson = cachedStyle,
             )
         }
         refreshNearbyPois()
@@ -552,14 +636,15 @@ class AegisCommandViewModel @JvmOverloads constructor(
         val lat = tel.latitude ?: return
         val lon = tel.longitude ?: return
 
-        viewModelScope.launch {
+        poiQueryJob?.cancel()
+        poiQueryJob = viewModelScope.launch {
             _navState.update { it.copy(isLoadingPois = true, poiErrorMessage = null) }
             val result = repo.queryNearbyPois(
                 category = category,
                 centerLat = lat,
                 centerLon = lon,
-                radiusMeters = 25_000,
-                limit = 10,
+                radiusMeters = 50_000,
+                limit = 20,
             )
             result.fold(
                 onSuccess = { pois ->
@@ -577,7 +662,7 @@ class AegisCommandViewModel @JvmOverloads constructor(
                             nearbyPois = emptyList(),
                             isLoadingPois = false,
                             poiErrorMessage = if (err.message == "no_data_pack") {
-                                "Push intel/aegis_intel.db via Provisioning to search offline POIs."
+                                "No offline POIs seeded yet. Tap +POI to add one or push intel/aegis_intel.db."
                             } else {
                                 err.message
                             },
@@ -683,6 +768,7 @@ class AegisCommandViewModel @JvmOverloads constructor(
     fun stopNavigation() {
         backtrackQueue = emptyList()
         backtrackIndex = 0
+        clearWalkingRoute()
         _navState.update { it.copy(isBacktracking = false, activeTarget = null) }
     }
 
@@ -696,7 +782,204 @@ class AegisCommandViewModel @JvmOverloads constructor(
     }
 
     fun navigateToTarget(target: ActiveNavigationTarget) {
-        _navState.update { it.copy(isBacktracking = target.isBacktrack, activeTarget = target) }
+        val tel = _uiState.value.telemetry
+        val userLat = latestGnss?.latitude ?: tel.latitude
+        val userLon = latestGnss?.longitude ?: tel.longitude
+        val defaultStart = if (userLat != null && userLon != null) {
+            RouteCoord(userLat, userLon, "My GPS")
+        } else {
+            null
+        }
+        val effectiveStart = _navState.value.routeStart ?: defaultStart
+        val effectiveEnd = RouteCoord(target.lat, target.lon, target.label)
+
+        _navState.update {
+            it.copy(
+                isBacktracking = target.isBacktrack,
+                activeTarget = target,
+                routeStart = effectiveStart,
+                routeEnd = effectiveEnd,
+                isPickRoutePointsMode = false,
+            )
+        }
+        if (effectiveStart != null && !target.isBacktrack) {
+            recomputeWalkingRoute()
+        }
+    }
+
+    fun toggleRoutePickMode() {
+        _navState.update { current ->
+            val enabling = !current.isPickRoutePointsMode
+            if (enabling && current.routeEnd != null) {
+                routeJob?.cancel()
+                current.copy(
+                    isPickRoutePointsMode = true,
+                    routeStart = null,
+                    routeEnd = null,
+                    walkingRoute = null,
+                    isCalculatingRoute = false,
+                    routeStatusMessage = null,
+                )
+            } else {
+                current.copy(isPickRoutePointsMode = enabling)
+            }
+        }
+    }
+
+    fun onMapRoutePointTapped(lat: Double, lon: Double) {
+        val current = _navState.value
+        if (current.routeStart == null) {
+            _navState.update {
+                it.copy(
+                    routeStart = RouteCoord(lat, lon, "Point A"),
+                    walkingRoute = null,
+                    routeStatusMessage = null,
+                    isPickRoutePointsMode = true,
+                )
+            }
+        } else {
+            val end = RouteCoord(lat, lon, "Point B")
+            _navState.update {
+                it.copy(
+                    routeEnd = end,
+                    activeTarget = ActiveNavigationTarget("Point B", lat, lon),
+                    isBacktracking = false,
+                    isPickRoutePointsMode = false,
+                )
+            }
+            recomputeWalkingRoute()
+        }
+    }
+
+    fun setRouteStart(lat: Double, lon: Double, label: String? = null) {
+        val start = RouteCoord(lat, lon, label ?: "Point A")
+        _navState.update {
+            it.copy(
+                routeStart = start,
+                routeStatusMessage = null,
+            )
+        }
+        if (_navState.value.routeEnd != null) {
+            recomputeWalkingRoute()
+        }
+    }
+
+    fun setRouteEnd(lat: Double, lon: Double, label: String? = null) {
+        val tel = _uiState.value.telemetry
+        val userLat = latestGnss?.latitude ?: tel.latitude
+        val userLon = latestGnss?.longitude ?: tel.longitude
+        val fallbackStart = if (userLat != null && userLon != null) {
+            RouteCoord(userLat, userLon, "My GPS")
+        } else {
+            null
+        }
+        val effectiveStart = _navState.value.routeStart ?: fallbackStart
+        val effectiveLabel = label ?: "Point B"
+        val end = RouteCoord(lat, lon, effectiveLabel)
+
+        _navState.update {
+            it.copy(
+                routeStart = effectiveStart,
+                routeEnd = end,
+                activeTarget = ActiveNavigationTarget(effectiveLabel, lat, lon),
+                isBacktracking = false,
+                isPickRoutePointsMode = false,
+                routeStatusMessage = if (effectiveStart == null) {
+                    "Set Start (Point A) or acquire GNSS fix to route."
+                } else {
+                    null
+                },
+            )
+        }
+        if (effectiveStart != null) {
+            recomputeWalkingRoute()
+        }
+    }
+
+    fun clearWalkingRoute() {
+        routeJob?.cancel()
+        _navState.update {
+            it.copy(
+                routeStart = null,
+                routeEnd = null,
+                walkingRoute = null,
+                isCalculatingRoute = false,
+                routeStatusMessage = null,
+                isPickRoutePointsMode = false,
+            )
+        }
+    }
+
+    fun cacheOsmRoadsForArea(centerLat: Double, centerLon: Double, radiusKm: Double) {
+        if (_uiState.value.isRfSilent) {
+            _navState.update {
+                it.copy(tileCacheNotice = "RF-Silent enabled: network OSM road download disabled.")
+            }
+            return
+        }
+        val repo = osmGraphRepo ?: return
+        viewModelScope.launch {
+            repo.downloadAndCacheArea(centerLat, centerLon, radiusKm)
+        }
+    }
+
+    private fun recomputeWalkingRoute() {
+        val repo = osmGraphRepo ?: return
+        val start = _navState.value.routeStart ?: return
+        val end = _navState.value.routeEnd ?: return
+        val allowOnlineFallback = !_uiState.value.isRfSilent
+        val walkSpeed = _navState.value.walkingSpeedMps
+        routeJob?.cancel()
+        routeJob = viewModelScope.launch {
+            _navState.update {
+                it.copy(
+                    isCalculatingRoute = true,
+                    routeStatusMessage = null,
+                    walkingRoute = null,
+                )
+            }
+            when (
+                val result = repo.calculateWalkingRoute(
+                    startLat = start.lat,
+                    startLon = start.lon,
+                    endLat = end.lat,
+                    endLon = end.lon,
+                    walkingSpeedMps = walkSpeed,
+                    allowOnlineFallback = allowOnlineFallback,
+                )
+            ) {
+                is OsmRouteResult.Success -> {
+                    _navState.update {
+                        it.copy(
+                            walkingRoute = result.route.copy(
+                                startPoint = start,
+                                endPoint = end,
+                            ),
+                            isCalculatingRoute = false,
+                            routeStatusMessage = null,
+                        )
+                    }
+                }
+                is OsmRouteResult.NoCoveringGraph -> {
+                    _navState.update {
+                        it.copy(
+                            walkingRoute = null,
+                            isCalculatingRoute = false,
+                            routeStatusMessage = result.reason,
+                        )
+                    }
+                }
+                is OsmRouteResult.NoPathFound -> {
+                    _navState.update {
+                        it.copy(
+                            walkingRoute = null,
+                            isCalculatingRoute = false,
+                            routeStatusMessage = result.reason,
+                        )
+                    }
+                }
+            }
+        }
     }
 
     fun dropWaypoint(name: String, note: String?, lat: Double, lon: Double) {
@@ -704,6 +987,89 @@ class AegisCommandViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             repo.addWaypoint(name = name, note = note, lat = lat, lon = lon)
         }
+    }
+
+    fun addCustomPoi(name: String, category: String, lat: Double, lon: Double, note: String?) {
+        val repo = offlineMapRepo ?: return
+        viewModelScope.launch {
+            repo.addCustomPoi(
+                name = name,
+                category = category,
+                lat = lat,
+                lon = lon,
+                metadata = note,
+            )
+            _navState.update { it.copy(selectedCategory = category) }
+            refreshNearbyPois()
+        }
+    }
+
+    fun setMapFollowUserLocation(follow: Boolean) {
+        _navState.update { it.copy(followUserLocation = follow) }
+    }
+
+    fun toggleMapHeadingUp() {
+        _navState.update { it.copy(rotateMapWithHeading = !it.rotateMapWithHeading) }
+    }
+
+    fun setShowOfflineTileManager(show: Boolean) {
+        _navState.update { it.copy(showOfflineTileManager = show) }
+        if (show) {
+            refreshOfflineRegions()
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { osmGraphRepo?.refreshStats() }
+            }
+        }
+    }
+
+    fun refreshOfflineRegions() {
+        runCatching { offlineTileManager?.refreshRegions() }
+    }
+
+    fun startOfflineAreaCache(request: OfflineAreaRequest) {
+        runCatching { OfflineTileDownloadService.startAreaCache(getApplication(), request) }
+    }
+
+    fun pauseOfflineRegion(regionId: Long) {
+        runCatching { OfflineTileDownloadService.pauseRegion(getApplication(), regionId) }
+    }
+
+    fun resumeOfflineRegion(regionId: Long) {
+        runCatching { OfflineTileDownloadService.resumeRegion(getApplication(), regionId) }
+    }
+
+    fun deleteOfflineRegion(regionId: Long) {
+        runCatching { OfflineTileDownloadService.deleteRegion(getApplication(), regionId) }
+    }
+
+    fun viewOfflineRegionOnMap(region: OfflineRegionSummary) {
+        _uiState.update {
+            it.copy(
+                currentDestination = AegisDestination.NAV,
+                dockVisible = true,
+            )
+        }
+        _navState.update { nav ->
+            nav.copy(
+                showOfflineTileManager = false,
+                followUserLocation = false,
+                focusRegionSeq = nav.focusRegionSeq + 1,
+                focusRegionLat = region.centerLat,
+                focusRegionLon = region.centerLon,
+            )
+        }
+    }
+
+    fun dismissTileCacheNotice() {
+        runCatching { offlineTileManager?.clearNotice() }
+    }
+
+    fun updateMapCameraCenter(lat: Double, lon: Double) {
+        _navState.update { it.copy(mapCenterLat = lat, mapCenterLon = lon) }
+    }
+
+    fun refreshGnssObserver() {
+        observeGnssHal(_uiState.value.powerProfile)
     }
 
     fun refreshSystemReadings() {
@@ -716,8 +1082,9 @@ class AegisCommandViewModel @JvmOverloads constructor(
                 modelPath = modelFile.absolutePath,
             )
         }.getOrNull()
-        val thermal = (app.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)
-            ?.currentThermalStatus ?: android.os.PowerManager.THERMAL_STATUS_NONE
+        val thermal = runCatching {
+            (app.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)?.currentThermalStatus
+        }.getOrNull() ?: android.os.PowerManager.THERMAL_STATUS_NONE
         val recommendation = preFlight?.let {
             GemmaModelCatalog.recommended(it.deviceTier, it.totalRamMb, it.availableRamMb, thermal)
         }
@@ -740,17 +1107,16 @@ class AegisCommandViewModel @JvmOverloads constructor(
     }
 
     private fun observeModelDownload() {
+        GemmaDownloadService.status(getApplication())
         viewModelScope.launch {
             var previousState = _uiState.value.modelDownloadStatus.state
-            while (true) {
-                val status = GemmaDownloadService.status(getApplication())
+            GemmaDownloadService.statusFlow.collect { status ->
                 _uiState.update { it.copy(modelDownloadStatus = status) }
                 if (status.state == ModelDownloadStatus.COMPLETE && previousState != ModelDownloadStatus.COMPLETE) {
                     refreshProvisioningAssets()
                     autoInitializeModelIfReady()
                 }
                 previousState = status.state
-                delay(750L)
             }
         }
     }
@@ -801,8 +1167,9 @@ class AegisCommandViewModel @JvmOverloads constructor(
                     modelPath = modelFile.absolutePath,
                 )
             }.getOrNull() ?: return@launch
-            val thermal = (app.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager)
-                ?.currentThermalStatus ?: android.os.PowerManager.THERMAL_STATUS_NONE
+            val thermal = runCatching {
+                (app.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)?.currentThermalStatus
+            }.getOrNull() ?: android.os.PowerManager.THERMAL_STATUS_NONE
             if (modelFile.name.contains("E4B", ignoreCase = true) &&
                 !DeviceCapabilityInspector.shouldUseE4B(preFlight.totalRamMb, preFlight.availableRamMb, thermal)) {
                 modelFile = java.io.File(modelFile.parentFile, "gemma-4-E2B-it.litertlm")
@@ -889,6 +1256,9 @@ class AegisCommandViewModel @JvmOverloads constructor(
         if (next) {
             prefs.setPersistedSosNote(null)
             sosStateMachine.onRfSilentEnabled()
+            runCatching { nearbySosManager?.stopAllForRfSilent() }
+        } else {
+            runCatching { nearbySosManager?.ensureSubscriptionsActive() }
         }
         runCatching { MeshForegroundService.syncWithRfState(getApplication()) }
     }
@@ -935,6 +1305,13 @@ class AegisCommandViewModel @JvmOverloads constructor(
                         val visible = if (_uiState.value.isDuressMode) emptyList() else msgs
                         _meshState.update { it.copy(messages = visible) }
                     }
+                }
+            }
+        }
+        nearbySosManager?.let { mgr ->
+            viewModelScope.launch {
+                mgr.state.collect { beaconState ->
+                    _meshState.update { it.copy(nearbyBeaconState = beaconState) }
                 }
             }
         }
@@ -1021,16 +1398,39 @@ class AegisCommandViewModel @JvmOverloads constructor(
         }
     }
 
-    fun armSosBeacon(note: String = "Need assistance") {
-        if (!prefs.isRfSilent()) {
-            prefs.setPersistedSosNote(note)
+    fun selectSosEmergencyType(emergencyType: SosEmergencyType) {
+        _meshState.update { curr ->
+            val isDefaultOrBlank = curr.sosNote.isBlank() ||
+                curr.sosNote == "Need assistance" ||
+                SosEmergencyType.entries.any { it.defaultNote == curr.sosNote }
+            curr.copy(
+                sosEmergencyType = emergencyType,
+                sosNote = if (isDefaultOrBlank) emergencyType.defaultNote else curr.sosNote,
+            )
         }
-        sosStateMachine.armAndStartCountdown(note)
+    }
+
+    fun updateSosNote(note: String) {
+        _meshState.update { it.copy(sosNote = note.take(120)) }
+    }
+
+    fun dismissDetectedSosAlert(msgIdHex: String) {
+        nearbySosManager?.dismissAlert(msgIdHex)
+    }
+
+    fun armSosBeacon(note: String = _meshState.value.sosNote) {
+        val effectiveNote = note.trim().ifBlank { _meshState.value.sosEmergencyType.defaultNote }
+        if (!prefs.isRfSilent()) {
+            prefs.setPersistedSosNote(effectiveNote)
+        }
+        sosStateMachine.armAndStartCountdown(effectiveNote)
     }
 
     fun cancelSosBeacon() {
         prefs.setPersistedSosNote(null)
         sosStateMachine.cancelOrStop()
+        runCatching { nearbySosManager?.stopPublishing() }
+        runCatching { MeshForegroundService.stopSosBroadcast(getApplication()) }
     }
 
     fun refreshMeshPermissions() {
@@ -1043,6 +1443,7 @@ class AegisCommandViewModel @JvmOverloads constructor(
         }
         if (!_uiState.value.isRfSilent) {
             runCatching { MeshForegroundService.syncWithRfState(app) }
+            runCatching { nearbySosManager?.ensureSubscriptionsActive() }
         }
     }
 
@@ -1840,6 +2241,8 @@ class AegisCommandViewModel @JvmOverloads constructor(
     override fun onCleared() {
         super.onCleared()
         gnssObserverJob?.cancel()
+        poiQueryJob?.cancel()
+        routeJob?.cancel()
         morseJob?.cancel()
         morseController.setTorchSafely(false)
         sensorManager?.unregisterListener(this)

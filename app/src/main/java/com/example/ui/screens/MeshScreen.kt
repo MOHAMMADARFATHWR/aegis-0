@@ -13,6 +13,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -27,14 +28,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.BluetoothDisabled
+import androidx.compose.material.icons.filled.CellTower
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.ShareLocation
@@ -75,8 +79,11 @@ import androidx.core.content.ContextCompat
 import com.example.data.db.MeshMessageEntity
 import com.example.data.db.MeshPeerEntity
 import com.example.mesh.DeliveryState
+import com.example.mesh.DetectedSosAlert
 import com.example.mesh.MeshChannel
 import com.example.mesh.MeshForegroundService
+import com.example.mesh.NearbySosBeaconState
+import com.example.mesh.SosEmergencyType
 import com.example.mesh.SosPayload
 import com.example.mesh.SosState
 import com.example.ui.theme.AegisShapes
@@ -97,7 +104,9 @@ data class MeshUiState(
     val composerText: String = "",
     val includeLocation: Boolean = true,
     val sosState: SosState = SosState.Idle,
-    val sosNote: String = "Need assistance",
+    val sosEmergencyType: SosEmergencyType = SosEmergencyType.GENERAL_SOS,
+    val sosNote: String = SosEmergencyType.GENERAL_SOS.defaultNote,
+    val nearbyBeaconState: NearbySosBeaconState = NearbySosBeaconState(),
     val permissionsGranted: Boolean = true,
     val isBatteryOptimizationExempt: Boolean = true,
 )
@@ -119,6 +128,9 @@ fun MeshScreen(
     onRangeTestPeer: (peerId: String) -> Unit,
     onArmSos: (note: String) -> Unit,
     onCancelSos: () -> Unit,
+    onSelectSosEmergencyType: (SosEmergencyType) -> Unit = {},
+    onUpdateSosNote: (String) -> Unit = {},
+    onDismissSosAlert: (String) -> Unit = {},
     onPermissionsUpdated: () -> Unit,
     computeSasForPeer: (publicKeyHex: String) -> String?,
     modifier: Modifier = Modifier,
@@ -285,6 +297,41 @@ fun MeshScreen(
                     }
                 }
             }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(AegisShapes.Pill)
+                    .background(colors.surfaceContainerHigh)
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .testTag("nearby_sos_status_badge"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                val beacon = meshState.nearbyBeaconState
+                Icon(
+                    imageVector = Icons.Filled.CellTower,
+                    contentDescription = "Nearby Messages SOS status",
+                    tint = when {
+                        isRfSilent -> colors.error
+                        beacon.isPublishingNearby -> colors.error
+                        beacon.isBackgroundScanArmed -> colors.secondary
+                        else -> colors.primary
+                    },
+                    modifier = Modifier.size(15.dp),
+                )
+                Text(
+                    text = if (isRfSilent) {
+                        "RF-Silent ON — Nearby Messages & Bluetooth stopped"
+                    } else {
+                        beacon.statusMessage
+                    },
+                    style = type.log,
+                    color = if (isRfSilent) colors.error else colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
 
         // 3. Channel Selector Bar (Public / Group / Direct)
@@ -339,7 +386,7 @@ fun MeshScreen(
             }
         }
 
-        // 4. DTN Message Feed
+        // 4. Detected Nearby SOS Alerts + DTN Message Feed
         LazyColumn(
             modifier = Modifier
                 .weight(1f)
@@ -347,6 +394,18 @@ fun MeshScreen(
                 .testTag("mesh_message_feed"),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (meshState.nearbyBeaconState.detectedAlerts.isNotEmpty()) {
+                items(
+                    items = meshState.nearbyBeaconState.detectedAlerts,
+                    key = { "nearby_alert_${it.msgIdHex}" },
+                ) { alert ->
+                    DetectedSosAlertCard(
+                        alert = alert,
+                        onDismiss = { onDismissSosAlert(alert.msgIdHex) },
+                    )
+                }
+            }
+
             if (meshState.messages.isEmpty()) {
                 item {
                     Box(
@@ -371,11 +430,13 @@ fun MeshScreen(
             }
         }
 
-        // 5. Active SOS Panel OR Slide-to-Confirm SOS Slider
+        // 5. Active SOS Panel OR Pre-defined Packet Broadcast SOS Controls
         val sos = meshState.sosState
         if (sos !is SosState.Idle && sos !is SosState.Stopped) {
             ActiveSosControlBanner(
                 sosState = sos,
+                emergencyType = meshState.sosEmergencyType,
+                nearbyStatus = meshState.nearbyBeaconState.statusMessage,
                 emergencyDialAvailable = emergencyDialAvailable,
                 onCancel = onCancelSos,
                 onCallEmergency = {
@@ -384,9 +445,13 @@ fun MeshScreen(
                 },
             )
         } else {
-            SosSlideToConfirmBar(
+            SosBroadcastLauncherCard(
                 enabled = !isRfSilent,
-                onConfirmed = { onArmSos(meshState.sosNote) },
+                selectedType = meshState.sosEmergencyType,
+                sosNote = meshState.sosNote,
+                onSelectType = onSelectSosEmergencyType,
+                onNoteChanged = onUpdateSosNote,
+                onBroadcastConfirmed = { onArmSos(meshState.sosNote) },
             )
         }
 
@@ -593,7 +658,7 @@ private fun MeshMessageCard(
 ) {
     val colors = AegisTheme.colors
     val type = AegisTheme.typography
-    val isSos = msg.payloadText.startsWith("[SOS]")
+    val isSos = msg.payloadText.startsWith("[SOS")
     val stateEnum = DeliveryState.entries.firstOrNull { it.label == msg.state } ?: DeliveryState.QUEUED
 
     Column(
@@ -728,8 +793,195 @@ private fun SosSlideToConfirmBar(
 }
 
 @Composable
+private fun DetectedSosAlertCard(
+    alert: DetectedSosAlert,
+    onDismiss: () -> Unit,
+) {
+    val colors = AegisTheme.colors
+    val type = AegisTheme.typography
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(AegisShapes.BentoTile)
+            .background(colors.errorTint)
+            .border(1.5.dp, colors.error, AegisShapes.BentoTile)
+            .padding(10.dp)
+            .testTag("detected_sos_alerts_banner"),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.NotificationsActive,
+                    contentDescription = "Detected nearby SOS",
+                    tint = colors.error,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = "INCOMING SOS • ${alert.callsign} (${alert.emergencyType.label})",
+                    style = type.log.copy(fontWeight = FontWeight.Bold),
+                    color = colors.error,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.size(32.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = "Dismiss SOS alert",
+                    tint = colors.error,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+        Text(
+            text = alert.note,
+            style = type.label.copy(fontWeight = FontWeight.Bold),
+            color = colors.textPrimary,
+        )
+        val locPart = if (alert.lat != null && alert.lon != null) {
+            "%.5f, %.5f • ".format(java.util.Locale.US, alert.lat, alert.lon)
+        } else {
+            ""
+        }
+        Text(
+            text = "${locPart}BAT ${alert.batteryPct}% • ${alert.sourceTransport}",
+            style = type.log,
+            color = colors.textSecondary,
+        )
+    }
+}
+
+@Composable
+private fun SosBroadcastLauncherCard(
+    enabled: Boolean,
+    selectedType: SosEmergencyType,
+    sosNote: String,
+    onSelectType: (SosEmergencyType) -> Unit,
+    onNoteChanged: (String) -> Unit,
+    onBroadcastConfirmed: () -> Unit,
+) {
+    val colors = AegisTheme.colors
+    val type = AegisTheme.typography
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(AegisShapes.BentoTile)
+            .background(colors.surfaceContainerLow)
+            .border(
+                AegisShapes.BorderWidth,
+                if (enabled) colors.error.copy(alpha = 0.55f) else colors.outlineSubtle,
+                AegisShapes.BentoTile,
+            )
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            SosEmergencyType.entries.forEach { et ->
+                val isSelected = et == selectedType
+                Box(
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 36.dp)
+                        .clip(AegisShapes.Pill)
+                        .background(if (isSelected) colors.errorTint else colors.surfaceContainerHigh)
+                        .border(
+                            AegisShapes.BorderWidth,
+                            if (isSelected) colors.error else colors.outlineSubtle,
+                            AegisShapes.Pill,
+                        )
+                        .clickable(enabled = enabled) { onSelectType(et) }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .testTag("sos_type_${et.wireCode}"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = et.label,
+                        style = type.log.copy(fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal),
+                        color = if (isSelected) colors.error else colors.textSecondary,
+                    )
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(AegisShapes.Pill)
+                .background(colors.surfaceContainerHigh)
+                .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.Pill)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+        ) {
+            BasicTextField(
+                value = sosNote,
+                onValueChange = { onNoteChanged(it.take(120)) },
+                enabled = enabled,
+                singleLine = true,
+                textStyle = type.log.copy(color = colors.textPrimary),
+                cursorBrush = SolidColor(colors.error),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("sos_note_input"),
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Button(
+                onClick = onBroadcastConfirmed,
+                enabled = enabled,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.error,
+                    contentColor = colors.onPrimary,
+                    disabledContainerColor = colors.surfaceContainerHigh,
+                    disabledContentColor = colors.textSecondary,
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .defaultMinSize(minHeight = 52.dp)
+                    .testTag("broadcast_sos_button"),
+            ) {
+                Icon(Icons.Filled.Warning, contentDescription = null, modifier = Modifier.size(18.dp))
+                Text(
+                    text = if (enabled) " BROADCAST SOS" else " SOS BLOCKED",
+                    style = type.label.copy(fontWeight = FontWeight.Bold),
+                    maxLines = 1,
+                )
+            }
+        }
+
+        SosSlideToConfirmBar(
+            enabled = enabled,
+            onConfirmed = onBroadcastConfirmed,
+        )
+    }
+}
+
+@Composable
 private fun ActiveSosControlBanner(
     sosState: SosState,
+    emergencyType: SosEmergencyType,
+    nearbyStatus: String,
     emergencyDialAvailable: Boolean,
     onCancel: () -> Unit,
     onCallEmergency: () -> Unit,
@@ -745,12 +997,12 @@ private fun ActiveSosControlBanner(
             .border(2.dp, colors.error, AegisShapes.BentoTile)
             .padding(12.dp)
             .testTag("active_sos_banner"),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         val headline = when (sosState) {
-            is SosState.Countdown -> "SOS TRANSMITTING IN ${sosState.secondsRemaining}s"
-            is SosState.Broadcasting -> "SOS BROADCASTING (Attempt #${sosState.attempt} • ${sosState.peersReached} peers)"
-            is SosState.Retrying -> "SOS ACTIVE — Next retry in ${sosState.nextRetryInSec}s"
+            is SosState.Countdown -> "SOS [${emergencyType.label}] TRANSMITTING IN ${sosState.secondsRemaining}s"
+            is SosState.Broadcasting -> "SOS [${emergencyType.label}] BROADCASTING (#${sosState.attempt} • ${sosState.peersReached} mesh peers)"
+            is SosState.Retrying -> "SOS [${emergencyType.label}] ACTIVE — Next retry in ${sosState.nextRetryInSec}s"
             is SosState.Acked -> "SOS ACKNOWLEDGED BY ${sosState.ackedByPeerIds.size} PEER(S)"
             is SosState.BlockedRfSilent -> sosState.reason
             is SosState.Armed -> "ARMING SOS BEACON…"
@@ -760,6 +1012,13 @@ private fun ActiveSosControlBanner(
             text = headline,
             style = type.body.copy(fontWeight = FontWeight.Bold),
             color = colors.error,
+        )
+        Text(
+            text = nearbyStatus,
+            style = type.log,
+            color = colors.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
         Row(
             modifier = Modifier.fillMaxWidth(),

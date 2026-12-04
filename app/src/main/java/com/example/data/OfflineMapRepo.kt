@@ -10,7 +10,10 @@ import com.example.data.db.WaypointEntity
 import com.example.hal.GeoMath
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import java.io.File
 
 sealed interface PmTilesValidation {
@@ -34,6 +37,11 @@ class OfflineMapRepo(
     private val db: AegisDatabase,
     private val provisioningRepo: ProvisioningRepository,
 ) {
+    private val seedMutex = Mutex()
+
+    @Volatile
+    private var starterPackChecked = false
+
     fun validatePmTiles(file: File = File(provisioningRepo.baseAssetDir(), "maps/region.pmtiles")): PmTilesValidation {
         if (!file.exists() || !file.isFile) {
             return PmTilesValidation.Invalid("PMTiles map missing at ${file.absolutePath}")
@@ -64,7 +72,8 @@ class OfflineMapRepo(
     fun loadStyleJson(pmtilesPath: String, nightRedMode: Boolean): String {
         val assetName = if (nightRedMode) "map_style_night_red.json" else "map_style_dark.json"
         val template = context.assets.open(assetName).bufferedReader().use { it.readText() }
-        return template.replace("{{PMTILES_URL}}", "pmtiles://file://$pmtilesPath")
+        val normalizedPath = if (pmtilesPath.startsWith("/")) pmtilesPath else "/$pmtilesPath"
+        return template.replace("{{PMTILES_URL}}", "pmtiles://file://$normalizedPath")
     }
 
     fun observeWaypoints(): Flow<List<WaypointEntity>> = db.waypointDao().observeAll()
@@ -113,8 +122,9 @@ class OfflineMapRepo(
     }
 
     suspend fun insertPoiWithRTree(poi: PoiEntity): Long = withContext(Dispatchers.IO) {
-        val id = db.poiDao().insert(poi)
         val writable = db.openHelper.writableDatabase
+        AegisDatabase.ensureVirtualTables(writable)
+        val id = db.poiDao().insert(poi)
         writable.execSQL(
             "INSERT OR REPLACE INTO poi_rtree(id, minLat, maxLat, minLon, maxLon) VALUES (?, ?, ?, ?, ?)",
             arrayOf<Any>(id, poi.lat, poi.lat, poi.lon, poi.lon),
@@ -122,9 +132,74 @@ class OfflineMapRepo(
         id
     }
 
+    suspend fun addCustomPoi(
+        name: String,
+        category: String,
+        lat: Double,
+        lon: Double,
+        metadata: String? = null,
+    ): Long = insertPoiWithRTree(
+        PoiEntity(
+            name = name,
+            category = category,
+            lat = lat,
+            lon = lon,
+            metadata = metadata,
+        ),
+    )
+
+    /**
+     * Seeds bundled `assets/starter_pois.json` into the local encrypted Room + R-Tree database
+     * if no POIs have been indexed yet. Safe to invoke multiple times.
+     */
+    suspend fun ensureStarterPoisSeeded(): Int = withContext(Dispatchers.IO) {
+        if (starterPackChecked) return@withContext 0
+        seedMutex.withLock {
+            if (starterPackChecked) return@withContext 0
+            val countResult = runCatching { db.poiDao().count() }
+            if (countResult.isFailure) {
+                starterPackChecked = true
+                return@withContext 0
+            }
+            val existingCount = countResult.getOrDefault(0)
+            if (existingCount > 0) {
+                starterPackChecked = true
+                return@withContext 0
+            }
+            val starterJson = runCatching {
+                context.assets.open(STARTER_POIS_ASSET).bufferedReader().use { it.readText() }
+            }.getOrNull()
+            if (starterJson.isNullOrBlank()) {
+                starterPackChecked = true
+                return@withContext 0
+            }
+            val parsed = parseStarterPoisJson(starterJson)
+            var inserted = 0
+            val writable = db.openHelper.writableDatabase
+            AegisDatabase.ensureVirtualTables(writable)
+            writable.beginTransaction()
+            try {
+                for (poi in parsed) {
+                    val id = db.poiDao().insert(poi)
+                    writable.execSQL(
+                        "INSERT OR REPLACE INTO poi_rtree(id, minLat, maxLat, minLon, maxLon) VALUES (?, ?, ?, ?, ?)",
+                        arrayOf<Any>(id, poi.lat, poi.lat, poi.lon, poi.lon),
+                    )
+                    inserted++
+                }
+                writable.setTransactionSuccessful()
+            } finally {
+                writable.endTransaction()
+            }
+            starterPackChecked = true
+            inserted
+        }
+    }
+
     /**
      * Queries POIs via SQLite R-Tree bounding-box prefilter + exact Haversine distance/bearing.
-     * Checks external provisioned `intel/aegis_intel.db` first if present, else local encrypted DB.
+     * Checks external provisioned `intel/aegis_intel.db` first if present, else local encrypted DB
+     * (auto-seeding bundled starter POIs if local DB is empty).
      */
     suspend fun queryNearbyPois(
         category: String?,
@@ -133,7 +208,7 @@ class OfflineMapRepo(
         radiusMeters: Int,
         limit: Int = 5,
     ): Result<List<NearbyPoiResult>> = withContext(Dispatchers.IO) {
-        val clampedLimit = limit.coerceIn(1, 10)
+        val clampedLimit = limit.coerceIn(1, 30)
         val externalFile = File(provisioningRepo.baseAssetDir(), "intel/aegis_intel.db")
         if (externalFile.exists() && externalFile.isFile) {
             val extResult = runCatching {
@@ -142,20 +217,31 @@ class OfflineMapRepo(
                     null,
                     SQLiteDatabase.OPEN_READONLY,
                 ).use { extDb ->
-                    queryRawSqliteRTree(extDb, category, centerLat, centerLon, radiusMeters, clampedLimit)
+                    if (sqliteTableExists(extDb, "poi")) {
+                        queryRawSqlitePois(extDb, category, centerLat, centerLon, radiusMeters, clampedLimit)
+                    } else {
+                        null
+                    }
                 }
             }
-            if (extResult.isSuccess) return@withContext extResult
+            val extList = extResult.getOrNull()
+            if (extList != null && extList.isNotEmpty()) {
+                return@withContext Result.success(extList)
+            }
         }
 
-        // Fallback to local encrypted Room DB R-Tree if provisioned external pack isn't present
-        val localCount = db.poiDao().count()
+        // Seed bundled starter POIs into local encrypted DB on first run if empty
+        runCatching { ensureStarterPoisSeeded() }
+
+        val localCount = runCatching { db.poiDao().count() }.getOrDefault(0)
         if (localCount == 0 && !externalFile.exists()) {
             return@withContext Result.failure(IllegalStateException("no_data_pack"))
         }
         runCatching {
+            val readable = db.openHelper.readableDatabase
+            AegisDatabase.ensureVirtualTables(readable)
             querySupportDbRTree(
-                db = db.openHelper.readableDatabase,
+                db = readable,
                 category = category,
                 centerLat = centerLat,
                 centerLon = centerLon,
@@ -166,6 +252,41 @@ class OfflineMapRepo(
     }
 
     companion object {
+        const val STARTER_POIS_ASSET = "starter_pois.json"
+
+        fun parseStarterPoisJson(json: String): List<PoiEntity> {
+            return runCatching {
+                val arr = JSONArray(json)
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val name = obj.optString("name").trim()
+                        val category = obj.optString("category").trim().lowercase()
+                        val lat = obj.optDouble("lat", Double.NaN)
+                        val lon = obj.optDouble("lon", Double.NaN)
+                        if (name.isEmpty() || category.isEmpty() || lat.isNaN() || lon.isNaN()) continue
+                        if (lat !in -90.0..90.0 || lon !in -180.0..180.0) continue
+                        val elevation = if (obj.has("elevationM") && !obj.isNull("elevationM")) {
+                            obj.optDouble("elevationM")
+                        } else {
+                            null
+                        }
+                        val metadata = obj.optString("metadata").takeIf { it.isNotBlank() }
+                        add(
+                            PoiEntity(
+                                name = name,
+                                category = category,
+                                lat = lat,
+                                lon = lon,
+                                elevationM = elevation,
+                                metadata = metadata,
+                            ),
+                        )
+                    }
+                }
+            }.getOrDefault(emptyList())
+        }
+
         fun shouldRecordBreadcrumb(
             last: TrackPointEntity?,
             lat: Double,
@@ -243,7 +364,16 @@ class OfflineMapRepo(
             return candidates.sortedBy { it.distanceMeters }.take(limit)
         }
 
-        private fun queryRawSqliteRTree(
+        private fun sqliteTableExists(db: SQLiteDatabase, tableName: String): Boolean {
+            return runCatching {
+                db.rawQuery(
+                    "SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name = ? LIMIT 1",
+                    arrayOf(tableName),
+                ).use { cursor -> cursor.moveToFirst() }
+            }.getOrDefault(false)
+        }
+
+        private fun queryRawSqlitePois(
             db: SQLiteDatabase,
             category: String?,
             centerLat: Double,
@@ -252,16 +382,28 @@ class OfflineMapRepo(
             limit: Int,
         ): List<NearbyPoiResult> {
             val bounds = GeoMath.boundingBox(centerLat, centerLon, radiusMeters.toDouble())
+            val hasRTree = sqliteTableExists(db, "poi_rtree")
             val sql = buildString {
-                append(
-                    """
-                    SELECT p.id, p.name, p.category, p.lat, p.lon
-                    FROM poi p
-                    INNER JOIN poi_rtree r ON p.id = r.id
-                    WHERE r.minLat <= ? AND r.maxLat >= ?
-                      AND r.minLon <= ? AND r.maxLon >= ?
-                    """.trimIndent(),
-                )
+                if (hasRTree) {
+                    append(
+                        """
+                        SELECT p.id, p.name, p.category, p.lat, p.lon
+                        FROM poi p
+                        INNER JOIN poi_rtree r ON p.id = r.id
+                        WHERE r.minLat <= CAST(? AS REAL) AND r.maxLat >= CAST(? AS REAL)
+                          AND r.minLon <= CAST(? AS REAL) AND r.maxLon >= CAST(? AS REAL)
+                        """.trimIndent(),
+                    )
+                } else {
+                    append(
+                        """
+                        SELECT p.id, p.name, p.category, p.lat, p.lon
+                        FROM poi p
+                        WHERE p.lat <= CAST(? AS REAL) AND p.lat >= CAST(? AS REAL)
+                          AND p.lon <= CAST(? AS REAL) AND p.lon >= CAST(? AS REAL)
+                        """.trimIndent(),
+                    )
+                }
                 if (!category.isNullOrBlank()) {
                     append(" AND LOWER(p.category) = LOWER(?)")
                 }

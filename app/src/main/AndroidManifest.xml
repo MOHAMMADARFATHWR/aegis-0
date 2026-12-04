@@ -77,6 +77,11 @@
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
 
+        <receiver
+            android:name=".mesh.SosNearbyBeaconReceiver"
+            android:enabled="true"
+            android:exported="false" />
+
         <service
             android:name=".data.VaultIndexForegroundService"
             android:enabled="true"
@@ -85,6 +90,12 @@
 
         <service
             android:name=".data.GemmaDownloadService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <service
+            android:name=".data.OfflineTileDownloadService"
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="dataSync" />

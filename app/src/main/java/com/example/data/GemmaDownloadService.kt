@@ -22,6 +22,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.io.File
 import java.io.RandomAccessFile
@@ -214,6 +217,7 @@ class GemmaDownloadService : Service() {
     }
 
     private fun updateStatus(status: ModelDownloadStatus) {
+        _statusFlow.value = status
         prefs().edit()
             .putString(KEY_STATE, status.state).putString(KEY_MESSAGE, status.message)
             .putLong(KEY_BYTES, status.downloadedBytes).putLong(KEY_TOTAL, status.totalBytes)
@@ -282,6 +286,9 @@ class GemmaDownloadService : Service() {
         const val EXTRA_MODEL_ID = "model_id"
         const val EXTRA_ALLOW_MOBILE = "allow_mobile"
 
+        private val _statusFlow = MutableStateFlow(ModelDownloadStatus())
+        val statusFlow: StateFlow<ModelDownloadStatus> = _statusFlow.asStateFlow()
+
         fun start(context: Context, spec: GemmaModelSpec, allowMobile: Boolean) {
             val intent = Intent(context, GemmaDownloadService::class.java).apply {
                 action = ACTION_START
@@ -295,11 +302,18 @@ class GemmaDownloadService : Service() {
             context.startService(Intent(context, GemmaDownloadService::class.java).setAction(ACTION_PAUSE))
         }
 
-        fun status(context: Context): ModelDownloadStatus {
+        fun status(context: Context): ModelDownloadStatus = runCatching {
             val p = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
             val eta = p.getLong(KEY_ETA, -1L)
-            return ModelDownloadStatus(p.getString(KEY_STATE, ModelDownloadStatus.IDLE) ?: ModelDownloadStatus.IDLE,
-                p.getString(KEY_MODEL, null), p.getLong(KEY_BYTES, 0L), p.getLong(KEY_TOTAL, 0L), p.getLong(KEY_SPEED, 0L), eta.takeIf { it >= 0L }, p.getString(KEY_MESSAGE, null))
-        }
+            ModelDownloadStatus(
+                p.getString(KEY_STATE, ModelDownloadStatus.IDLE) ?: ModelDownloadStatus.IDLE,
+                p.getString(KEY_MODEL, null),
+                p.getLong(KEY_BYTES, 0L),
+                p.getLong(KEY_TOTAL, 0L),
+                p.getLong(KEY_SPEED, 0L),
+                eta.takeIf { it >= 0L },
+                p.getString(KEY_MESSAGE, null),
+            ).also { _statusFlow.value = it }
+        }.getOrDefault(_statusFlow.value)
     }
 }

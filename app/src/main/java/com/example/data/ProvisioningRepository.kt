@@ -24,7 +24,10 @@ class ProvisioningRepository(private val context: Context) {
         }
     }
 
-    fun modelDirectory(): File = File(context.filesDir, "models").apply { mkdirs() }
+    fun modelDirectory(): File {
+        val parent = runCatching { context.filesDir }.getOrNull() ?: baseAssetDir()
+        return File(parent, "models").apply { mkdirs() }
+    }
 
     fun resolveModelFile(tier: DeviceTier): File {
         val modelsDir = modelDirectory()

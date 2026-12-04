@@ -3,7 +3,10 @@ package com.example.hal
 import android.app.Application
 import com.example.agent.ToolExecutionOutcome
 import com.example.data.ProvisioningRepository
+import com.example.ui.state.PowerProfile
 import com.example.ui.state.TelemetrySnapshot
+import com.google.android.gms.location.Priority
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -138,5 +141,28 @@ class GeoMathAndHalTest {
         val wpOutcome = bridge.recordWaypoint("Camp", null)
         assertTrue(wpOutcome is ToolExecutionOutcome.Failure)
         assertEquals("no_fix", (wpOutcome as ToolExecutionOutcome.Failure).code)
+    }
+
+    @Test
+    fun `GnssHal buildLocationRequestConfig tunes Priority and interval for PowerProfile`() {
+        val normal = GnssHal.buildLocationRequestConfig(PowerProfile.NORMAL)
+        assertEquals(Priority.PRIORITY_HIGH_ACCURACY, normal.priority)
+        assertEquals(1_000L, normal.intervalMs)
+        assertEquals(500L, normal.minUpdateIntervalMs)
+
+        val conserve = GnssHal.buildLocationRequestConfig(PowerProfile.CONSERVE)
+        assertEquals(Priority.PRIORITY_BALANCED_POWER_ACCURACY, conserve.priority)
+        assertEquals(5_000L, conserve.intervalMs)
+
+        val survival = GnssHal.buildLocationRequestConfig(PowerProfile.SURVIVAL)
+        assertEquals(Priority.PRIORITY_LOW_POWER, survival.priority)
+        assertEquals(30_000L, survival.intervalMs)
+    }
+
+    @Test
+    fun `GnssHal observeFusedLocation emits PermissionDenied when location permission is ungranted`() = runTest {
+        val gnssHal = GnssHal(Application())
+        val first = gnssHal.observeFusedLocation(PowerProfile.NORMAL).first()
+        assertTrue(first is HalResult.PermissionDenied)
     }
 }
