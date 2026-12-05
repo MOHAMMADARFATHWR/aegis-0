@@ -92,6 +92,11 @@ class DtnRouter(
             val targetIdHex = packet.msgIdHex
             val existing = store[targetIdHex]
             if (existing != null) {
+                val validRecipientAck = existing.packet.isBroadcast ||
+                    packet.srcIdHex.equals(existing.packet.dstIdHex, ignoreCase = true)
+                if (!validRecipientAck) {
+                    return IncomingDecision.IgnoredDuplicate
+                }
                 store[targetIdHex] = existing.copy(deliveryState = DeliveryState.DELIVERED)
                 return IncomingDecision.AckUpdated(targetIdHex)
             }

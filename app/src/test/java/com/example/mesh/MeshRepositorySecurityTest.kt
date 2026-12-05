@@ -35,4 +35,113 @@ class MeshRepositorySecurityTest {
         assertTrue(missingKeys.exceptionOrNull() is MeshSecurityException)
         assertTrue(repo.router.snapshot().isEmpty())
     }
+
+    @Test
+    fun `TrustedCircleInviteCodec creates and parses cryptographic invite URI and rejects invalid keys`() {
+        val bobCrypto = MeshCrypto.createEphemeral()
+        val inviteUri = TrustedCircleInviteCodec.createInviteUri(
+            identity = bobCrypto.identity,
+            displayName = "Bob Medic",
+            roleHint = "Medic",
+        )
+        val parsed = TrustedCircleInviteCodec.parseInviteUri(inviteUri).getOrThrow()
+
+        org.junit.Assert.assertEquals(bobCrypto.identity.nodeIdHex, parsed.peerIdHex)
+        org.junit.Assert.assertEquals(bobCrypto.identity.edPubHex, parsed.ed25519PubHex)
+        org.junit.Assert.assertEquals(bobCrypto.identity.xPubHex, parsed.x25519PubHex)
+        org.junit.Assert.assertEquals("Bob Medic", parsed.displayName)
+        org.junit.Assert.assertEquals("Medic", parsed.roleLabel)
+        assertTrue(parsed.hasValidCryptoKeys)
+
+        val invalidResult = TrustedCircleInviteCodec.parseInviteUri("aegis0://invite?id=1234&ed=abcd&x=ef01")
+        assertTrue(invalidResult.isFailure)
+    }
+
+    @Test
+    fun `Trusted Circle E2EE direct alert stays QUEUED_OFFLINE until verified Ed25519 ACK from recipient arrives`() = runBlocking {
+        val aliceCrypto = MeshCrypto.createEphemeral()
+        val bobCrypto = MeshCrypto.createEphemeral()
+        val malloryCrypto = MeshCrypto.createEphemeral()
+
+        val aliceRepo = MeshRepository(aliceCrypto, db = null)
+        val bobRepo = MeshRepository(bobCrypto, db = null)
+
+        val bobInvite = TrustedCircleInviteCodec.createInviteUri(bobCrypto.identity, "Bob Family", "Family")
+        val bobContact = TrustedCircleInviteCodec.parseInviteUri(bobInvite).getOrThrow()
+        val aliceInvite = TrustedCircleInviteCodec.createInviteUri(aliceCrypto.identity, "Alice Lead", "Team")
+        val aliceContact = TrustedCircleInviteCodec.parseInviteUri(aliceInvite).getOrThrow()
+
+        aliceRepo.registerTrustedContactKeys(bobContact)
+        bobRepo.registerTrustedContactKeys(aliceContact)
+
+        // Alice queues an encrypted direct emergency alert to Bob while offline
+        val outboundEntity = aliceRepo.queueOutboundMessage(
+            channel = MeshChannel.DIRECT,
+            text = "[CIRCLE ALERT] Need extraction at ridge",
+            priority = "sos",
+            targetPeerIdHex = bobContact.peerIdHex,
+            lat = 37.7749,
+            lon = -122.4194,
+            batteryPct = 84,
+        )
+
+        val initialContact = bobContact.copy(
+            lastAlertMsgIdHex = outboundEntity.msgId,
+            lastAlertStatus = AlertReceiptStatus.fromDeliveryStateLabel(outboundEntity.state),
+        )
+        // Must NOT claim delivery before a verified ACK receipt arrives
+        org.junit.Assert.assertEquals(AlertReceiptStatus.QUEUED_OFFLINE, initialContact.lastAlertStatus)
+        org.junit.Assert.assertFalse(initialContact.lastAlertStatus.isConfirmedReceived)
+
+        val wirePacket = aliceRepo.router.snapshot().first().packet
+
+        // Mallory attempts to spoof an ACK for Bob's direct packet — must be rejected by DtnRouter
+        val spoofedAck = malloryCrypto.signPacket(
+            MeshPacket(
+                type = MeshPacketType.ACK,
+                flags = 0,
+                ttl = 4,
+                msgId = wirePacket.msgId,
+                srcId = malloryCrypto.identity.nodeId,
+                dstId = aliceCrypto.identity.nodeId,
+                createdEpochSec = System.currentTimeMillis() / 1000L,
+                fragIndex = 0,
+                fragCount = 1,
+                payload = ByteArray(0),
+            ),
+        )
+        aliceRepo.handleIncomingBytes(spoofedAck.encode(), malloryCrypto.identity.nodeIdHex, -70)
+        val afterSpoof = TrustedCircleInviteCodec.reconcileReceiptStatuses(
+            listOf(initialContact),
+            listOf(aliceRepo.router.snapshot().first().let {
+                outboundEntity.copy(state = it.deliveryState.label)
+            }),
+        ).first()
+        org.junit.Assert.assertEquals(AlertReceiptStatus.QUEUED_OFFLINE, afterSpoof.lastAlertStatus)
+        org.junit.Assert.assertFalse(afterSpoof.lastAlertStatus.isConfirmedReceived)
+
+        // Bob receives the encrypted direct packet, decrypts it, and generates a signed Ed25519 ACK
+        val signedAckFromBob = bobRepo.handleIncomingBytes(
+            rawBytes = wirePacket.encode(),
+            fromTransportPeerId = aliceCrypto.identity.nodeIdHex,
+            rssiDbm = -58,
+        )
+        org.junit.Assert.assertNotNull("Bob must emit a signed ACK packet", signedAckFromBob)
+
+        // Alice receives Bob's signed ACK
+        aliceRepo.handleIncomingBytes(
+            rawBytes = signedAckFromBob!!.encode(),
+            fromTransportPeerId = bobCrypto.identity.nodeIdHex,
+            rssiDbm = -58,
+        )
+        val envAfterAck = aliceRepo.router.snapshot().first { it.msgIdHex == outboundEntity.msgId }
+        org.junit.Assert.assertEquals(DeliveryState.DELIVERED, envAfterAck.deliveryState)
+
+        val verifiedContact = TrustedCircleInviteCodec.reconcileReceiptStatuses(
+            listOf(initialContact),
+            listOf(outboundEntity.copy(state = envAfterAck.deliveryState.label)),
+        ).first()
+        org.junit.Assert.assertEquals(AlertReceiptStatus.VERIFIED_ACK_RECEIVED, verifiedContact.lastAlertStatus)
+        assertTrue(verifiedContact.lastAlertStatus.isConfirmedReceived)
+    }
 }

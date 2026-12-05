@@ -20,6 +20,7 @@ data class PowerThermalStatus(
     val estimatedHoursRemaining: Float?,
     val thermalStatus: Int,
     val thermalSevere: Boolean,
+    val isSystemBatterySaver: Boolean = false,
 )
 
 /**
@@ -71,16 +72,22 @@ class PowerThermalHal(private val context: Context) {
         )
 
         fun emitSnapshot(intent: Intent? = null) {
-            val pctFromIntent = intent?.let { i ->
-                val level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
-                val scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+            val pctFromIntent = if (intent?.action == Intent.ACTION_BATTERY_CHANGED) {
+                val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
                 if (level >= 0 && scale > 0) (level * 100) / scale else null
+            } else {
+                null
             }
             val pct = pctFromIntent ?: runCatching {
                 bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 }
             }.getOrNull() ?: 100
 
-            val statusFromIntent = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+            val statusFromIntent = if (intent?.action == Intent.ACTION_BATTERY_CHANGED) {
+                intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+            } else {
+                -1
+            }
             val charging = if (statusFromIntent != -1) {
                 statusFromIntent == BatteryManager.BATTERY_STATUS_CHARGING ||
                     statusFromIntent == BatteryManager.BATTERY_STATUS_FULL
@@ -92,6 +99,7 @@ class PowerThermalHal(private val context: Context) {
             val thermalVal = currentThermal.get()
             val severe = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
                 thermalVal >= PowerManager.THERMAL_STATUS_SEVERE
+            val batterySaver = runCatching { pm?.isPowerSaveMode == true }.getOrDefault(false)
             trySend(
                 PowerThermalStatus(
                     batteryPct = pct,
@@ -100,6 +108,7 @@ class PowerThermalHal(private val context: Context) {
                     estimatedHoursRemaining = rem,
                     thermalStatus = thermalVal,
                     thermalSevere = severe,
+                    isSystemBatterySaver = batterySaver,
                 ),
             )
         }
@@ -120,10 +129,14 @@ class PowerThermalHal(private val context: Context) {
         }
 
         val registeredBattery = runCatching {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_BATTERY_CHANGED)
+                addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+            }
             ContextCompat.registerReceiver(
                 context,
                 batteryReceiver,
-                IntentFilter(Intent.ACTION_BATTERY_CHANGED),
+                filter,
                 ContextCompat.RECEIVER_NOT_EXPORTED,
             )
         }.isSuccess

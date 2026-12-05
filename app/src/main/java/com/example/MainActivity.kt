@@ -28,14 +28,17 @@ class MainActivity : ComponentActivity() {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
 
             LaunchedEffect(state.flagSecureEnabled) {
-                if (state.flagSecureEnabled) {
+                if (state.flagSecureEnabled && !com.example.agent.DeviceCapabilityInspector.isEmulator()) {
                     window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                 } else {
                     window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
                 }
             }
 
-            AegisTheme(nightRedMode = state.nightRedMode) {
+            AegisTheme(
+                nightRedMode = state.nightRedMode,
+                appLanguage = state.appLanguage,
+            ) {
                 AegisApp(
                     viewModel = viewModel,
                     state = state,

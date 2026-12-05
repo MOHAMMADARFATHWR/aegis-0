@@ -92,6 +92,7 @@ import com.example.ui.components.GlassBoxToolCard
 import com.example.ui.components.TelemetryBentoGrid
 import com.example.ui.components.TransmitConfirmationCard
 import com.example.ui.state.AegisShellState
+import com.example.ui.state.AppOperatingMode
 import com.example.ui.state.ChatItem
 import com.example.ui.state.GlassBoxToolCall
 import com.example.ui.state.PowerProfile
@@ -106,12 +107,20 @@ import java.util.Locale
 
 private data class QuickPromptChip(val label: String, val prompt: String)
 
-private val QUICK_CHIPS = listOf(
+private val FIELD_QUICK_CHIPS = listOf(
     QuickPromptChip("Find Water", "Find nearest water source using offline map and compass bearing."),
     QuickPromptChip("SOS Draft", "Check my current GNSS telemetry and draft a compact SOS message."),
     QuickPromptChip("ID Plant/Wound", "I want to capture a photo for plant or wound assessment with safety caveats."),
     QuickPromptChip("RF Sweep", "Summarize nearby RF emitters using local BLE/cell awareness."),
     QuickPromptChip("Check-in", "Give me a quick shelter, water, and weather pressure check-in."),
+)
+
+private val EVERYDAY_QUICK_CHIPS = listOf(
+    QuickPromptChip("Nearby Help", "Find nearest hospital, pharmacy, or water source using offline maps."),
+    QuickPromptChip("Share Location", "Read my current GPS coordinates and draft a clear safety check-in message."),
+    QuickPromptChip("First-Aid Guide", "Search offline survival manuals for emergency first-aid steps."),
+    QuickPromptChip("Weather & Baro", "Check barometric pressure and let me know if weather is changing."),
+    QuickPromptChip("SOS Draft", "Check my current GNSS telemetry and draft a compact SOS message."),
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -239,14 +248,15 @@ fun CommandScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                val isEveryday = state.appOperatingMode == AppOperatingMode.EVERYDAY
                 Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text(
-                        text = "AEGIS-0  •  AUTONOMOUS FIELD AI",
+                        text = if (isEveryday) "AEGIS-0  •  EVERYDAY OFFLINE COMPANION" else "AEGIS-0  •  AUTONOMOUS FIELD AI",
                         style = type.log.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp),
-                        color = colors.primary,
+                        color = if (isEveryday) colors.secondary else colors.primary,
                     )
                     Text(
-                        text = "Command",
+                        text = if (isEveryday) "Offline Safety Assistant" else "Command",
                         style = type.heading,
                         color = colors.textPrimary,
                     )
@@ -430,6 +440,7 @@ fun CommandScreen(
                         CommandHeroEmptyCard(
                             llmFailed = state.llmState is LlmEngineState.Failed,
                             nightRedMode = state.nightRedMode,
+                            operatingMode = state.appOperatingMode,
                             onOpenProvisioning = onOpenProvisioning,
                         )
                     }
@@ -486,13 +497,18 @@ fun CommandScreen(
             }
 
             // 5. Quick-Action Chips
+            val activeChips = if (state.appOperatingMode == AppOperatingMode.EVERYDAY) {
+                EVERYDAY_QUICK_CHIPS
+            } else {
+                FIELD_QUICK_CHIPS
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
-                QUICK_CHIPS.forEach { chip ->
+                activeChips.forEach { chip ->
                     Box(
                         modifier = Modifier
                             .defaultMinSize(minHeight = 48.dp)
@@ -662,10 +678,12 @@ fun CommandScreen(
 private fun CommandHeroEmptyCard(
     llmFailed: Boolean,
     nightRedMode: Boolean,
+    operatingMode: AppOperatingMode = AppOperatingMode.FIELD,
     onOpenProvisioning: () -> Unit,
 ) {
     val colors = AegisTheme.colors
     val type = AegisTheme.typography
+    val isEveryday = operatingMode == AppOperatingMode.EVERYDAY
 
     Box(
         modifier = Modifier
@@ -730,26 +748,39 @@ private fun CommandHeroEmptyCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
                     .clip(AegisShapes.Capsule)
-                    .background(colors.primaryTint)
-                    .border(AegisShapes.BorderWidth, colors.primary.copy(alpha = 0.5f), AegisShapes.Capsule)
+                    .background(if (isEveryday) colors.secondaryTint else colors.primaryTint)
+                    .border(
+                        AegisShapes.BorderWidth,
+                        (if (isEveryday) colors.secondary else colors.primary).copy(alpha = 0.5f),
+                        AegisShapes.Capsule,
+                    )
                     .padding(horizontal = 10.dp, vertical = 4.dp),
             ) {
-                Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = colors.primary, modifier = Modifier.size(13.dp))
+                Icon(
+                    Icons.Filled.AutoAwesome,
+                    contentDescription = null,
+                    tint = if (isEveryday) colors.secondary else colors.primary,
+                    modifier = Modifier.size(13.dp),
+                )
                 Text(
-                    text = "ZERO-INTERNET COMMAND READY",
+                    text = if (isEveryday) "EVERYDAY OFFLINE SAFETY & TRAVEL" else "ZERO-INTERNET COMMAND READY",
                     style = type.log.copy(fontWeight = FontWeight.Bold),
-                    color = colors.primary,
+                    color = if (isEveryday) colors.secondary else colors.primary,
                 )
             }
 
             Text(
-                text = "Local AI + Live Hardware Tools",
+                text = if (isEveryday) "Offline Travel, Safety & First-Aid" else "Local AI + Live Hardware Tools",
                 style = type.heading,
                 color = colors.textPrimary,
             )
 
             Text(
-                text = "Query offline water sources, compass bearings, survival manuals, or mesh SOS drafts. Every sensor call appears inline.",
+                text = if (isEveryday) {
+                    "Find nearby water, hospitals, and shelters, draft safety check-ins, or look up first-aid steps completely offline."
+                } else {
+                    "Query offline water sources, compass bearings, survival manuals, or mesh SOS drafts. Every sensor call appears inline."
+                },
                 style = type.body,
                 color = colors.textSecondary,
                 modifier = Modifier.fillMaxWidth(0.84f),

@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">AEGIS-0</string>
+    <string name="safety_disclaimer">AEGIS-0 என்பது ஆஃப்லைன் முடிவு உதவியாகும், அவசர சேவைகள் அல்லது மருத்துவ பராமரிப்புக்கு மாற்றாகாது. செல்லுலார் அல்லது செயற்கைக்கோள் அவசர அழைப்பு இருந்தால் முதலில் அதைப் பயன்படுத்தவும்.</string>
+    <string name="rf_silent_on_label">ஒளிபரப்பு இல்லை</string>
+    <string name="rf_silent_hold_hint">0.8 வினாடி அழுத்தவும்</string>
+    <string name="nav_command">கட்டளை</string>
+    <string name="nav_nav">வழிசெலுத்தல்</string>
+    <string name="nav_mesh">மெஷ்</string>
+    <string name="nav_intel">இன்டெல்</string>
+    <string name="command_input_hint">AEGIS-0 இடம் கேளுங்கள் (ஆஃப்லைன்)…</string>
+    <string name="provisioning_title">ஆஃப்லைன் முன்னேற்பாடு பட்டியல்</string>
+    <string name="provisioning_subtitle">உள்ளூர் கோப்புகளைத் தேர்ந்தெடுக்கவும். வரைபடங்கள், திசைகாட்டி, மெஷ் மற்றும் கையேடுகள் AI இல்லாமலும் இயங்கும்.</string>
+    <string name="unverified_vault_tag">⚠ பெட்டகத்திலிருந்து சரிபார்க்கப்படவில்லை: சரிபார்க்கவும்</string>
+    <string name="plant_id_caveat">⚠ AI அடையாளத்தை மட்டும் நம்பி காட்டுத் தாவரங்களை உட்கொள்ள வேண்டாம்.</string>
+    <string name="settings_title">கள அமைப்புகள்</string>
+    <string name="settings_subtitle">அலகுகள், திரை பாதுகாப்பு, மின் விவரக்குறிப்பு மற்றும் பெட்டக பாதுகாப்பு.</string>
+    <string name="peer_qr_title">முனை அடையாள QR</string>
+    <string name="morse_fullscreen_title">ஒளியியல் மோர்ஸ் சமிக்கை</string>
+    <string name="triage_viewer_title">கள முதலுதவி நெறிமுறை</string>
+</resources>

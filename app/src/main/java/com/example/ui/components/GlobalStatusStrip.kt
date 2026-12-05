@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BatteryAlert
 import androidx.compose.material.icons.filled.BatteryStd
@@ -37,6 +38,8 @@ import androidx.compose.material.icons.filled.GpsNotFixed
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.NightsStay
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.WifiTethering
@@ -46,6 +49,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -80,6 +84,7 @@ import com.example.ui.screens.MeshUiState
 import com.example.ui.screens.NavUiState
 import com.example.ui.state.AegisDestination
 import com.example.ui.state.AegisShellState
+import com.example.ui.state.AppOperatingMode
 import com.example.ui.state.PowerProfile
 import com.example.ui.state.StatusSheetKind
 import com.example.ui.state.TelemetryMode
@@ -97,6 +102,7 @@ fun GlobalStatusStrip(
     onOpenSheet: (StatusSheetKind) -> Unit,
     onToggleRfSilent: () -> Unit,
     onOpenSettings: () -> Unit = {},
+    onToggleOperatingMode: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = AegisTheme.colors
@@ -157,6 +163,18 @@ fun GlobalStatusStrip(
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                val isEveryday = state.appOperatingMode == AppOperatingMode.EVERYDAY
+                StatusPill(
+                    icon = if (isEveryday) Icons.Filled.Shield else Icons.Filled.Terminal,
+                    label = state.appOperatingMode.badgeLabel,
+                    tint = if (isEveryday) colors.secondary else colors.primary,
+                    bg = if (isEveryday) colors.secondaryTint else colors.primaryTint,
+                    borderColor = if (isEveryday) colors.secondary.copy(alpha = 0.45f) else colors.primary.copy(alpha = 0.45f),
+                    contentDesc = "Operating mode: ${state.appOperatingMode.title}. Tap to switch.",
+                    testTag = "pill_operating_mode",
+                    onClick = onToggleOperatingMode,
+                )
+
                 val gnssLocked = state.telemetry.mode == TelemetryMode.GNSS
                 StatusPill(
                     icon = if (gnssLocked) Icons.Filled.GpsFixed else Icons.Filled.GpsNotFixed,
@@ -169,18 +187,22 @@ fun GlobalStatusStrip(
                     onClick = { onOpenSheet(StatusSheetKind.GNSS) },
                 )
 
-                val (aiLabel, aiTint, aiBg, aiBorder) = when (val llm = state.llmState) {
-                    is LlmEngineState.Ready -> Quad(
-                        llm.backend.name,
-                        colors.secondary,
-                        colors.secondaryTint,
-                        colors.secondary.copy(alpha = 0.4f),
-                    )
-                    is LlmEngineState.Loading -> Quad("Load", colors.primary, colors.primaryTint, colors.primary.copy(alpha = 0.4f))
-                    is LlmEngineState.Generating -> Quad("Gen", colors.primary, colors.primaryTint, colors.primary.copy(alpha = 0.4f))
-                    is LlmEngineState.Failed -> Quad("Off", colors.error, colors.errorTint, colors.error.copy(alpha = 0.45f))
-                    LlmEngineState.Unloaded, LlmEngineState.Closing ->
-                        Quad("Idle", colors.textSecondary, colors.surfaceContainerHigh, colors.outlineSubtle)
+                val (aiLabel, aiTint, aiBg, aiBorder) = if (!state.isAiUserEnabled) {
+                    Quad("Disabled", colors.textSecondary, colors.surfaceContainerHigh, colors.outlineSubtle)
+                } else {
+                    when (val llm = state.llmState) {
+                        is LlmEngineState.Ready -> Quad(
+                            llm.backend.name,
+                            colors.secondary,
+                            colors.secondaryTint,
+                            colors.secondary.copy(alpha = 0.4f),
+                        )
+                        is LlmEngineState.Loading -> Quad("Load", colors.primary, colors.primaryTint, colors.primary.copy(alpha = 0.4f))
+                        is LlmEngineState.Generating -> Quad("Gen", colors.primary, colors.primaryTint, colors.primary.copy(alpha = 0.4f))
+                        is LlmEngineState.Failed -> Quad("Off", colors.error, colors.errorTint, colors.error.copy(alpha = 0.45f))
+                        LlmEngineState.Unloaded, LlmEngineState.Closing ->
+                            Quad("Idle", colors.textSecondary, colors.surfaceContainerHigh, colors.outlineSubtle)
+                    }
                 }
                 StatusPill(
                     icon = Icons.Filled.Memory,
@@ -444,12 +466,15 @@ fun StatusDetailBottomSheet(
     onOpenProvisioning: () -> Unit,
     onNavigateTo: (AegisDestination) -> Unit = {},
     onOpenSettings: () -> Unit = {},
+    onToggleAiEnabled: (Boolean) -> Unit = {},
+    onSelectAiBackend: (InferenceBackend?) -> Unit = {},
 ) {
     val colors = AegisTheme.colors
     val type = AegisTheme.typography
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = colors.surfaceContainerLow,
         contentColor = colors.textPrimary,
         shape = AegisShapes.SheetTop,
@@ -457,6 +482,7 @@ fun StatusDetailBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -537,23 +563,63 @@ fun StatusDetailBottomSheet(
 
                 StatusSheetKind.AI_ENGINE -> {
                     val llm = state.llmState
-                    val ready = llm is LlmEngineState.Ready
+                    val ready = state.isAiUserEnabled && llm is LlmEngineState.Ready
                     SheetHeaderRow(
-                        kicker = "ON-DEVICE INFERENCE",
+                        kicker = "ADAPTIVE ON-DEVICE INFERENCE",
                         title = "Gemma 4 Engine",
-                        badgeText = when (llm) {
-                            is LlmEngineState.Ready -> llm.backend.name
-                            is LlmEngineState.Loading -> "LOADING"
-                            is LlmEngineState.Generating -> "ACTIVE"
-                            is LlmEngineState.Failed -> "OFFLINE"
-                            else -> "IDLE"
+                        badgeText = if (!state.isAiUserEnabled) {
+                            "DISABLED"
+                        } else {
+                            when (llm) {
+                                is LlmEngineState.Ready -> llm.backend.name
+                                is LlmEngineState.Loading -> "LOADING"
+                                is LlmEngineState.Generating -> "ACTIVE"
+                                is LlmEngineState.Failed -> "OFFLINE"
+                                else -> "IDLE"
+                            }
                         },
                         badgeColor = if (ready) colors.secondary else colors.primary,
                     )
 
+                    // User AI Master Toggle (preserves offline tools when disabled)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 56.dp)
+                            .clip(AegisShapes.BentoTile)
+                            .background(colors.surfaceContainerHigh)
+                            .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.BentoTile)
+                            .clickable(role = Role.Switch) { onToggleAiEnabled(!state.isAiUserEnabled) }
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                            .testTag("ai_sheet_enable_toggle"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "On-Device AI Assistant (Gemma 4)",
+                                style = type.body.copy(fontWeight = FontWeight.Bold),
+                                color = colors.textPrimary,
+                            )
+                            Text(
+                                text = if (state.isAiUserEnabled) {
+                                    "Enabled • Unloads automatically on low battery or severe heat"
+                                } else {
+                                    "Disabled • 0 MB AI RAM used; maps, SOS, mesh & FTS5 manuals active"
+                                },
+                                style = type.log,
+                                color = colors.textSecondary,
+                            )
+                        }
+                        Switch(
+                            checked = state.isAiUserEnabled,
+                            onCheckedChange = { onToggleAiEnabled(it) },
+                        )
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         DiagnosticMetricBox(
                             label = "DEVICE TIER",
@@ -562,11 +628,61 @@ fun StatusDetailBottomSheet(
                             modifier = Modifier.weight(1f),
                         )
                         DiagnosticMetricBox(
-                            label = "FREE RAM",
-                            value = if (state.availableRamMb > 0) "${state.availableRamMb} MB" else "--",
+                            label = "FREE / TOTAL RAM",
+                            value = if (state.availableRamMb > 0) {
+                                if (state.totalRamMb > 0) "${state.availableRamMb}/${state.totalRamMb}M" else "${state.availableRamMb} MB"
+                            } else {
+                                "--"
+                            },
                             accent = colors.secondary,
                             modifier = Modifier.weight(1f),
                         )
+                        DiagnosticMetricBox(
+                            label = "THERMAL",
+                            value = state.thermalLabel,
+                            accent = if (state.thermalStatus >= 2) colors.warning else colors.secondary,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+
+                    // Delegate Backend Override (Auto / GPU / CPU fallback)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val backendOptions: List<Pair<String, InferenceBackend?>> = listOf(
+                            "Auto (GPU→CPU)" to null,
+                            "Force GPU" to InferenceBackend.GPU,
+                            "Force CPU" to InferenceBackend.CPU,
+                        )
+                        backendOptions.forEach { (label, backendVal) ->
+                            val selected = state.preferredBackendOverride == backendVal
+                            val tagSuffix = backendVal?.name?.lowercase() ?: "auto"
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .clip(AegisShapes.Pill)
+                                    .background(if (selected) colors.primaryTint else colors.surfaceContainerHigh)
+                                    .border(
+                                        AegisShapes.BorderWidth,
+                                        if (selected) colors.primary else colors.outlineSubtle,
+                                        AegisShapes.Pill,
+                                    )
+                                    .clickable { onSelectAiBackend(backendVal) }
+                                    .padding(horizontal = 8.dp, vertical = 8.dp)
+                                    .testTag("ai_backend_chip_$tagSuffix"),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = type.log.copy(fontWeight = FontWeight.Bold),
+                                    color = if (selected) colors.primary else colors.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     }
 
                     Column(
@@ -578,15 +694,20 @@ fun StatusDetailBottomSheet(
                             .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Text("RUNTIME STATUS", style = type.log.copy(fontWeight = FontWeight.Bold), color = colors.textSecondary)
+                        Text("RUNTIME & COMPATIBILITY STATUS", style = type.log.copy(fontWeight = FontWeight.Bold), color = colors.textSecondary)
                         Text(
-                            text = when (llm) {
-                                is LlmEngineState.Ready -> "Model loaded (${llm.backend.name} delegate). Strictly offline — zero network calls."
-                                is LlmEngineState.Loading -> "Initializing local LiteRT-LM weights (${llm.backend.name})…"
-                                is LlmEngineState.Generating -> "Streaming local response with Glass-Box hardware tools…"
-                                is LlmEngineState.Failed -> llm.message
-                                LlmEngineState.Unloaded -> "Unloaded to conserve RAM/battery. Open Provisioning to verify or download weights."
-                                LlmEngineState.Closing -> "Releasing delegate memory…"
+                            text = if (!state.isAiUserEnabled) {
+                                "On-device AI is disabled by user preference. All emergency SOS, offline maps, compass, DTN mesh, and survival manual FTS5 search features work without AI."
+                            } else {
+                                when (llm) {
+                                    is LlmEngineState.Ready -> "Model loaded (${llm.backend.name} delegate${if (llm.fellBackToCpu) " • fell back to CPU" else ""}). Strictly offline — zero network calls."
+                                    is LlmEngineState.Loading -> "Initializing local LiteRT-LM weights (${llm.backend.name})…"
+                                    is LlmEngineState.Generating -> "Streaming local response with Glass-Box hardware tools…"
+                                    is LlmEngineState.Failed -> llm.message
+                                    LlmEngineState.Unloaded -> state.modelCompatibilitySummary
+                                        ?: "Unloaded to conserve RAM/battery. Open Provisioning to verify or download weights."
+                                    LlmEngineState.Closing -> "Releasing delegate memory…"
+                                }
                             },
                             style = type.body,
                             color = colors.textPrimary,
@@ -713,6 +834,47 @@ fun StatusDetailBottomSheet(
                         },
                         trackColor = colors.surfaceContainerHigh,
                     )
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(AegisShapes.BentoTile)
+                            .background(colors.surfaceContainerHigh)
+                            .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.BentoTile)
+                            .padding(12.dp)
+                            .testTag("power_sheet_reliability_summary"),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = "ACTIVE SAMPLING & BLE RATE POLICIES",
+                            style = type.log.copy(fontWeight = FontWeight.Bold),
+                            color = colors.primary,
+                        )
+                        Text(
+                            text = "GNSS: ${state.gpsSamplingSummary}",
+                            style = type.log,
+                            color = colors.textPrimary,
+                        )
+                        Text(
+                            text = "BLE Mesh: ${state.bleDutyCycleSummary}",
+                            style = type.log,
+                            color = colors.textSecondary,
+                        )
+                        if (state.isSystemBatterySaver) {
+                            Text(
+                                text = "Android Battery Saver ON • Auto-conserving background sensors",
+                                style = type.log.copy(fontWeight = FontWeight.Bold),
+                                color = colors.warning,
+                            )
+                        }
+                        if (!state.deviceCompatibilitySummary.isNullOrBlank()) {
+                            Text(
+                                text = "Hardware Tier: ${state.deviceCompatibilitySummary}",
+                                style = type.log,
+                                color = colors.secondary,
+                            )
+                        }
+                    }
 
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),

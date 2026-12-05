@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">AEGIS-0</string>
+    <string name="safety_disclaimer">AEGIS-0 es una ayuda de decisión sin conexión, no un sustituto de los servicios de emergencia ni de la atención médica. Si hay llamadas de emergencia celulares o satelitales disponibles, úselas primero.</string>
+    <string name="rf_silent_on_label">SIN TRANSMISIÓN</string>
+    <string name="rf_silent_hold_hint">Mantener 0,8 s</string>
+    <string name="nav_command">Comando</string>
+    <string name="nav_nav">Nav</string>
+    <string name="nav_mesh">Malla</string>
+    <string name="nav_intel">Intel</string>
+    <string name="command_input_hint">Preguntar a AEGIS-0 (sin conexión)…</string>
+    <string name="provisioning_title">Lista de aprovisionamiento sin conexión</string>
+    <string name="provisioning_subtitle">Seleccione archivos locales. Mapas, brújula, malla y manuales funcionan sin el modelo de IA.</string>
+    <string name="unverified_vault_tag">⚠ No verificado en bóveda: comprobar</string>
+    <string name="plant_id_caveat">⚠ Nunca consuma plantas silvestres basándose solo en la identificación visual de IA.</string>
+    <string name="settings_title">Ajustes de Campo</string>
+    <string name="settings_subtitle">Unidades, protección de pantalla, perfil de energía y seguridad de bóveda.</string>
+    <string name="peer_qr_title">QR de identidad del nodo</string>
+    <string name="morse_fullscreen_title">BALIZA MORSE ÓPTICA</string>
+    <string name="triage_viewer_title">Protocolo de triaje de campo</string>
+</resources>

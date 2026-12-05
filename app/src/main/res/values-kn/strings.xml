@@ -1,15 +1,20 @@
 <resources>
     <string name="app_name">AEGIS-0</string>
-    <string name="safety_disclaimer">AEGIS-0 ಆಫ್‌ಲೈನ್ ನಿರ್ಧಾರ ಸಹಾಯಕವಾಗಿದೆ, ತುರ್ತು ಸೇವೆಗಳು ಅಥವಾ ವೈದ್ಯಕೀಯ ಚಿಕಿತ್ಸೆಗೆ ಪರ್ಯಾಯವಲ್ಲ. ಸೆಲ್ಯುಲಾರ್ ಅಥವಾ ಉಪಗ್ರಹ ತುರ್ತು ಕರೆ ಲಭ್ಯವಿದ್ದರೆ ಮೊದಲು ಅದನ್ನು ಬಳಸಿ.</string>
-    <string name="rf_silent_on_label">ಪ್ರಸರಣ ನಿಷೇಧ</string>
-    <string name="rf_silent_hold_hint">0.8ಸೆ ಒತ್ತಿ ಹಿಡಿಯಿರಿ</string>
+    <string name="safety_disclaimer">AEGIS-0 ಆಫ್‌ಲೈನ್ ನಿರ್ಧಾರ ಸಹಾಯಕವಾಗಿದೆ, ತುರ್ತು ಸೇವೆಗಳು ಅಥವಾ ವೈದ್ಯಕೀಯ ಆರೈಕೆಗೆ ಪರ್ಯಾಯವಲ್ಲ. ಸೆಲ್ಯುಲರ್ ಅಥವಾ ಉಪಗ್ರಹ ತುರ್ತು ಕರೆ ಲಭ್ಯವಿದ್ದರೆ ಮೊದಲು ಅದನ್ನು ಬಳಸಿ.</string>
+    <string name="rf_silent_on_label">ಪ್ರಸಾರ ನಿಷೇಧ</string>
+    <string name="rf_silent_hold_hint">0.8s ಹಿಡಿದುಕೊಳ್ಳಿ</string>
     <string name="nav_command">ಕಮಾಂಡ್</string>
     <string name="nav_nav">ನ್ಯಾವ್</string>
     <string name="nav_mesh">ಮೆಶ್</string>
     <string name="nav_intel">ಇಂಟೆಲ್</string>
-    <string name="command_input_hint">AEGIS-0 ಕೇಳಿ (ಆಫ್‌ಲೈನ್)…</string>
-    <string name="provisioning_title">ಆಫ್‌ಲೈನ್ ಪ್ರಾವಿಷನಿಂಗ್ ಪಟ್ಟಿ</string>
-    <string name="provisioning_subtitle">ಸ್ಥಳೀಯ ಫೈಲ್‌ಗಳನ್ನು ಪುಶ್ ಮಾಡಿ ಅಥವಾ ಆಯ್ಕೆ ಮಾಡಿ. ನಕ್ಷೆಗಳು, ದಿಕ್ಸೂಚಿ, ಮೆಶ್ ಮತ್ತು ಕೈಪಿಡಿ ಹುಡುಕಾಟ AI ಮಾದರಿ ಇಲ್ಲದೆಯೂ ಕಾರ್ಯನಿರ್ವಹಿಸುತ್ತವೆ.</string>
-    <string name="unverified_vault_tag">⚠ ವಾಲ್ಟ್‌ನಿಂದಲ್ಲ: ಪರಿಶೀಲಿಸಿ</string>
-    <string name="plant_id_caveat">⚠ AI ದೃಶ್ಯ ಗುರುತಿಸುವಿಕೆಯ ಆಧಾರದಲ್ಲಿ ಮಾತ್ರ ಕಾಡು ಸಸ್ಯಗಳನ್ನು ತಿನ್ನಬೇಡಿ ಅಥವಾ ಬಳಸಬೇಡಿ.</string>
+    <string name="command_input_hint">AEGIS-0 ಅನ್ನು ಕೇಳಿ (ಆಫ್‌ಲೈನ್)…</string>
+    <string name="provisioning_title">ಆಫ್‌ಲೈನ್ ಪೂರೈಕೆ ಪರಿಶೀಲನಾಪಟ್ಟಿ</string>
+    <string name="provisioning_subtitle">ಸ್ಥಳೀಯ ಫೈಲ್‌ಗಳನ್ನು ಆಯ್ಕೆಮಾಡಿ. ನಕ್ಷೆಗಳು, ದಿಕ್ಸೂಚಿ, ಮೆಶ್ ಮತ್ತು ಕೈಪಿಡಿಗಳು AI ಇಲ್ಲದೆಯೂ ಕಾರ್ಯನಿರ್ವಹಿಸುತ್ತವೆ.</string>
+    <string name="unverified_vault_tag">⚠ ವಾಲ್ಟ್‌ನಿಂದ ದೃಢೀಕರಿಸಿಲ್ಲ: ಪರಿಶೀಲಿಸಿ</string>
+    <string name="plant_id_caveat">⚠ AI ಗುರುತಿಸುವಿಕೆಯ ಆಧಾರದ ಮೇಲೆ ಮಾತ್ರ ಕಾಡು ಸಸ್ಯಗಳನ್ನು ಸೇವಿಸಬೇಡಿ.</string>
+    <string name="settings_title">ಫೀಲ್ಡ್ ಸೆಟ್ಟಿಂಗ್‌ಗಳು</string>
+    <string name="settings_subtitle">ಘಟಕಗಳು, ಪರದೆ ರಕ್ಷಣೆ, ಪವರ್ ಪ್ರೊಫೈಲ್ ಮತ್ತು ವಾಲ್ಟ್ ಭದ್ರತೆ.</string>
+    <string name="peer_qr_title">ನೋಡ್ ಗುರುತಿನ QR</string>
+    <string name="morse_fullscreen_title">ಆಪ್ಟಿಕಲ್ ಮೋರ್ಸ್ ಬೀಕನ್</string>
+    <string name="triage_viewer_title">ಫೀಲ್ಡ್ ಟ್ರಯೇಜ್ ಪ್ರೊಟೊಕಾಲ್</string>
 </resources>

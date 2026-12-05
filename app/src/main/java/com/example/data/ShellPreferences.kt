@@ -1,6 +1,9 @@
 package com.example.data
 
 import android.content.Context
+import com.example.agent.InferenceBackend
+import com.example.i18n.AegisLanguage
+import com.example.ui.state.AppOperatingMode
 import com.example.ui.state.PowerProfile
 
 /**
@@ -44,6 +47,22 @@ interface ShellPreferences {
     fun setPinLockoutUntilMs(timestampMs: Long) = Unit
     fun isImperialUnits(): Boolean = false
     fun setImperialUnits(enabled: Boolean) = Unit
+    fun getAppOperatingMode(): AppOperatingMode = AppOperatingMode.FIELD
+    fun setAppOperatingMode(mode: AppOperatingMode) = Unit
+    fun hasCompletedModeOnboarding(): Boolean = true
+    fun setCompletedModeOnboarding(completed: Boolean) = Unit
+    fun getTrustedContactsJson(): String? = null
+    fun setTrustedContactsJson(json: String?) = Unit
+    fun getActiveTripSessionJson(): String? = null
+    fun setActiveTripSessionJson(json: String?) = Unit
+    fun getAppLanguage(): AegisLanguage = AegisLanguage.EN
+    fun setAppLanguage(language: AegisLanguage) = Unit
+    fun isAiUserEnabled(): Boolean = true
+    fun setAiUserEnabled(enabled: Boolean) = Unit
+    fun getPreferredAiBackend(): InferenceBackend? = null
+    fun setPreferredAiBackend(backend: InferenceBackend?) = Unit
+    fun getSelectedModelId(): String? = null
+    fun setSelectedModelId(modelId: String?) = Unit
     fun clearAll() = Unit
 }
 
@@ -166,6 +185,91 @@ class AndroidShellPreferences(context: Context) : ShellPreferences {
     override fun isImperialUnits(): Boolean = prefs.getBoolean(KEY_IMPERIAL_UNITS, false)
     override fun setImperialUnits(enabled: Boolean) { prefs.edit().putBoolean(KEY_IMPERIAL_UNITS, enabled).apply() }
 
+    override fun getAppOperatingMode(): AppOperatingMode {
+        val raw = prefs.getString(KEY_OPERATING_MODE, null) ?: return AppOperatingMode.FIELD
+        return runCatching { AppOperatingMode.valueOf(raw) }.getOrDefault(AppOperatingMode.FIELD)
+    }
+
+    override fun setAppOperatingMode(mode: AppOperatingMode) {
+        prefs.edit().putString(KEY_OPERATING_MODE, mode.name).commit()
+    }
+
+    override fun hasCompletedModeOnboarding(): Boolean =
+        prefs.getBoolean(KEY_MODE_ONBOARDING_DONE, false)
+
+    override fun setCompletedModeOnboarding(completed: Boolean) {
+        prefs.edit().putBoolean(KEY_MODE_ONBOARDING_DONE, completed).commit()
+    }
+
+    override fun getTrustedContactsJson(): String? =
+        prefs.getString(KEY_TRUSTED_CONTACTS_JSON, null)
+
+    override fun setTrustedContactsJson(json: String?) {
+        val editor = prefs.edit()
+        if (json.isNullOrBlank()) {
+            editor.remove(KEY_TRUSTED_CONTACTS_JSON)
+        } else {
+            editor.putString(KEY_TRUSTED_CONTACTS_JSON, json)
+        }
+        editor.commit()
+    }
+
+    override fun getActiveTripSessionJson(): String? =
+        prefs.getString(KEY_ACTIVE_TRIP_JSON, null)
+
+    override fun setActiveTripSessionJson(json: String?) {
+        val editor = prefs.edit()
+        if (json.isNullOrBlank()) {
+            editor.remove(KEY_ACTIVE_TRIP_JSON)
+        } else {
+            editor.putString(KEY_ACTIVE_TRIP_JSON, json)
+        }
+        editor.commit()
+    }
+
+    override fun getAppLanguage(): AegisLanguage {
+        val raw = prefs.getString(KEY_APP_LANGUAGE, null) ?: return AegisLanguage.EN
+        return AegisLanguage.fromCode(raw)
+    }
+
+    override fun setAppLanguage(language: AegisLanguage) {
+        prefs.edit().putString(KEY_APP_LANGUAGE, language.code).commit()
+    }
+
+    override fun isAiUserEnabled(): Boolean = prefs.getBoolean(KEY_AI_USER_ENABLED, true)
+
+    override fun setAiUserEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AI_USER_ENABLED, enabled).commit()
+    }
+
+    override fun getPreferredAiBackend(): InferenceBackend? {
+        val raw = prefs.getString(KEY_PREFERRED_AI_BACKEND, null) ?: return null
+        return runCatching { InferenceBackend.valueOf(raw) }.getOrNull()
+    }
+
+    override fun setPreferredAiBackend(backend: InferenceBackend?) {
+        val editor = prefs.edit()
+        if (backend == null) {
+            editor.remove(KEY_PREFERRED_AI_BACKEND)
+        } else {
+            editor.putString(KEY_PREFERRED_AI_BACKEND, backend.name)
+        }
+        editor.commit()
+    }
+
+    override fun getSelectedModelId(): String? =
+        prefs.getString(KEY_SELECTED_MODEL_ID, null)
+
+    override fun setSelectedModelId(modelId: String?) {
+        val editor = prefs.edit()
+        if (modelId.isNullOrBlank()) {
+            editor.remove(KEY_SELECTED_MODEL_ID)
+        } else {
+            editor.putString(KEY_SELECTED_MODEL_ID, modelId)
+        }
+        editor.commit()
+    }
+
     override fun clearAll() {
         prefs.edit().clear().commit()
     }
@@ -187,5 +291,13 @@ class AndroidShellPreferences(context: Context) : ShellPreferences {
         const val KEY_PIN_FAILED_ATTEMPTS = "pin_failed_attempts"
         const val KEY_PIN_LOCKOUT_UNTIL = "pin_lockout_until_ms"
         const val KEY_IMPERIAL_UNITS = "imperial_units_enabled"
+        const val KEY_OPERATING_MODE = "app_operating_mode"
+        const val KEY_MODE_ONBOARDING_DONE = "mode_onboarding_completed"
+        const val KEY_TRUSTED_CONTACTS_JSON = "trusted_contacts_json"
+        const val KEY_ACTIVE_TRIP_JSON = "active_trip_session_json"
+        const val KEY_APP_LANGUAGE = "app_language_code"
+        const val KEY_AI_USER_ENABLED = "ai_user_enabled"
+        const val KEY_PREFERRED_AI_BACKEND = "preferred_ai_backend"
+        const val KEY_SELECTED_MODEL_ID = "selected_gemma_model_id"
     }
 }

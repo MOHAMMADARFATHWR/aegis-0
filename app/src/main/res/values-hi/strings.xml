@@ -1,15 +1,20 @@
 <resources>
     <string name="app_name">AEGIS-0</string>
-    <string name="safety_disclaimer">AEGIS-0 एक ऑफ़लाइन निर्णय सहायक है, आपातकालीन सेवाओं या चिकित्सा देखभाल का विकल्प नहीं। यदि सेल्युलर या सैटेलाइट आपातकालीन कॉल उपलब्ध हो, तो पहले उसका उपयोग करें।</string>
+    <string name="safety_disclaimer">AEGIS-0 एक ऑफ़लाइन निर्णय सहायक है, आपातकालीन सेवाओं या चिकित्सा देखभाल का विकल्प नहीं। यदि सेलुलर या सैटेलाइट आपातकालीन कॉल उपलब्ध है, तो पहले उसका उपयोग करें।</string>
     <string name="rf_silent_on_label">प्रसारण बंद</string>
-    <string name="rf_silent_hold_hint">0.8 सेकंड दबाए रखें</string>
+    <string name="rf_silent_hold_hint">0.8s दबाएँ</string>
     <string name="nav_command">कमांड</string>
     <string name="nav_nav">नेविगेशन</string>
     <string name="nav_mesh">मेश</string>
     <string name="nav_intel">इंटेल</string>
     <string name="command_input_hint">AEGIS-0 से पूछें (ऑफ़लाइन)…</string>
-    <string name="provisioning_title">ऑफ़लाइन प्रोविज़निंग जांच-सूची</string>
-    <string name="provisioning_subtitle">स्थानीय फ़ाइलें पुश करें या चुनें। मानचित्र, कंपास, मेश और मैनुअल खोज AI मॉडल के बिना भी काम करते हैं।</string>
-    <string name="unverified_vault_tag">⚠ वॉल्ट से नहीं: सत्यापित करें</string>
-    <string name="plant_id_caveat">⚠ केवल AI दृश्य पहचान के आधार पर जंगली पौधे कभी न खाएं या लगाएं।</string>
+    <string name="provisioning_title">ऑफ़लाइन प्रोविज़निंग चेकलिस्ट</string>
+    <string name="provisioning_subtitle">स्थानीय फ़ाइलें चुनें। नक्शे, कंपास, मेश और मैनुअल AI मॉडल के बिना भी काम करते हैं।</string>
+    <string name="unverified_vault_tag">⚠ वॉल्ट से असत्यापित: जाँच करें</string>
+    <string name="plant_id_caveat">⚠ केवल AI पहचान के आधार पर जंगली पौधों का सेवन न करें।</string>
+    <string name="settings_title">फ़ील्ड सेटिंग्स</string>
+    <string name="settings_subtitle">इकाइयाँ, डिस्प्ले सुरक्षा, पावर प्रोफ़ाइल और वॉल्ट सुरक्षा।</string>
+    <string name="peer_qr_title">नोड पहचान QR</string>
+    <string name="morse_fullscreen_title">ऑप्टिकल मोर्स बीकन</string>
+    <string name="triage_viewer_title">फ़ील्ड ट्रायेज प्रोटोकॉल</string>
 </resources>

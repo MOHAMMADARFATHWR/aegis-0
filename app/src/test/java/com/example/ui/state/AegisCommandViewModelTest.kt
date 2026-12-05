@@ -40,6 +40,17 @@ class AegisCommandViewModelTest {
         private var rfSilentValue = false
         private var nightRedValue = false
         private var profileValue: PowerProfile? = null
+        private var imperialValue = false
+        private var operatingModeValue = AppOperatingMode.FIELD
+        private var onboardingDoneValue = false
+        private var trustedContactsJsonValue: String? = null
+        private var activeTripJsonValue: String? = null
+        private var checkInDeadlineValue: Long? = null
+        private var checkInIntervalValue: Int = 30
+        private var languageValue: com.example.i18n.AegisLanguage = com.example.i18n.AegisLanguage.EN
+        private var aiUserEnabledValue: Boolean = true
+        private var preferredAiBackendValue: InferenceBackend? = null
+        private var selectedModelIdValue: String? = null
 
         override fun isRfSilent(): Boolean = rfSilentValue
         override fun setRfSilent(enabled: Boolean) { rfSilentValue = enabled }
@@ -47,6 +58,28 @@ class AegisCommandViewModelTest {
         override fun setNightRedMode(enabled: Boolean) { nightRedValue = enabled }
         override fun getPowerProfile(): PowerProfile? = profileValue
         override fun setPowerProfile(profile: PowerProfile?) { profileValue = profile }
+        override fun isImperialUnits(): Boolean = imperialValue
+        override fun setImperialUnits(enabled: Boolean) { imperialValue = enabled }
+        override fun getAppOperatingMode(): AppOperatingMode = operatingModeValue
+        override fun setAppOperatingMode(mode: AppOperatingMode) { operatingModeValue = mode }
+        override fun hasCompletedModeOnboarding(): Boolean = onboardingDoneValue
+        override fun setCompletedModeOnboarding(completed: Boolean) { onboardingDoneValue = completed }
+        override fun getTrustedContactsJson(): String? = trustedContactsJsonValue
+        override fun setTrustedContactsJson(json: String?) { trustedContactsJsonValue = json }
+        override fun getActiveTripSessionJson(): String? = activeTripJsonValue
+        override fun setActiveTripSessionJson(json: String?) { activeTripJsonValue = json }
+        override fun getCheckInDeadlineMs(): Long? = checkInDeadlineValue
+        override fun setCheckInDeadlineMs(deadlineMs: Long?) { checkInDeadlineValue = deadlineMs }
+        override fun getCheckInIntervalMinutes(): Int = checkInIntervalValue
+        override fun setCheckInIntervalMinutes(minutes: Int) { checkInIntervalValue = minutes }
+        override fun getAppLanguage(): com.example.i18n.AegisLanguage = languageValue
+        override fun setAppLanguage(language: com.example.i18n.AegisLanguage) { languageValue = language }
+        override fun isAiUserEnabled(): Boolean = aiUserEnabledValue
+        override fun setAiUserEnabled(enabled: Boolean) { aiUserEnabledValue = enabled }
+        override fun getPreferredAiBackend(): InferenceBackend? = preferredAiBackendValue
+        override fun setPreferredAiBackend(backend: InferenceBackend?) { preferredAiBackendValue = backend }
+        override fun getSelectedModelId(): String? = selectedModelIdValue
+        override fun setSelectedModelId(modelId: String?) { selectedModelIdValue = modelId }
     }
 
     private class StubReadyLlmEngine : LlmEngine {
@@ -318,5 +351,177 @@ class AegisCommandViewModelTest {
         testScheduler.runCurrent()
         assertTrue(vm.meshState.value.sosState is com.example.mesh.SosState.BlockedRfSilent)
         assertFalse(vm.uiState.value.isSosArmed)
+    }
+
+    @Test
+    fun `switching between Everyday Mode and Field Mode persists mode and preserves user settings`() = runTest(testDispatcher) {
+        val fakeApp = Application()
+        val prefs = InMemoryShellPreferences()
+        val vm = AegisCommandViewModel(
+            application = fakeApp,
+            prefs = prefs,
+            provisioningRepo = ProvisioningRepository(fakeApp),
+            llmEngine = StubReadyLlmEngine(),
+        )
+        advanceUntilIdle()
+
+        // First launch starts with mode onboarding incomplete
+        assertFalse(vm.uiState.value.hasCompletedModeOnboarding)
+        assertEquals(AppOperatingMode.FIELD, vm.uiState.value.appOperatingMode)
+
+        // Configure user settings before switching mode
+        vm.toggleImperialUnits()
+        vm.selectPowerProfile(PowerProfile.CONSERVE)
+        assertTrue(vm.uiState.value.useImperialUnits)
+        assertEquals(PowerProfile.CONSERVE, vm.uiState.value.powerProfile)
+
+        // Switch to Everyday Mode (completes onboarding and shifts Intel sub-tab to VAULT)
+        vm.setAppOperatingMode(AppOperatingMode.EVERYDAY)
+        assertTrue(vm.uiState.value.hasCompletedModeOnboarding)
+        assertTrue(prefs.hasCompletedModeOnboarding())
+        assertEquals(AppOperatingMode.EVERYDAY, vm.uiState.value.appOperatingMode)
+        assertEquals(AppOperatingMode.EVERYDAY, prefs.getAppOperatingMode())
+        assertEquals(com.example.ui.screens.IntelSubTab.VAULT, vm.intelState.value.selectedTab)
+
+        // Verify user settings were preserved across mode switch
+        assertTrue(vm.uiState.value.useImperialUnits)
+        assertEquals(PowerProfile.CONSERVE, vm.uiState.value.powerProfile)
+
+        // Switch back to Field Mode and verify settings remain intact
+        vm.setAppOperatingMode(AppOperatingMode.FIELD)
+        assertEquals(AppOperatingMode.FIELD, vm.uiState.value.appOperatingMode)
+        assertTrue(vm.uiState.value.useImperialUnits)
+        assertEquals(PowerProfile.CONSERVE, vm.uiState.value.powerProfile)
+
+        // Reopen mode guide on demand
+        vm.reopenModeOnboarding()
+        assertFalse(vm.uiState.value.hasCompletedModeOnboarding)
+    }
+
+    @Test
+    fun `Trusted Circle contact invitation, location permission toggle, and Trip Safety session lifecycle`() = runTest(testDispatcher) {
+        val fakeApp = Application()
+        val prefs = InMemoryShellPreferences()
+        val vm = AegisCommandViewModel(
+            application = fakeApp,
+            prefs = prefs,
+            provisioningRepo = ProvisioningRepository(fakeApp),
+            llmEngine = StubReadyLlmEngine(),
+        )
+        advanceUntilIdle()
+
+        val peerCrypto = com.example.mesh.MeshCrypto.createEphemeral()
+        val inviteUri = com.example.mesh.TrustedCircleInviteCodec.createInviteUri(
+            identity = peerCrypto.identity,
+            displayName = "Sara Partner",
+            roleHint = "Partner",
+        )
+
+        vm.addTrustedContactByInvite(inviteUri, customName = "Sara Partner", role = "Partner")
+        assertEquals(1, vm.meshState.value.trustedContacts.size)
+        val added = vm.meshState.value.trustedContacts.first()
+        assertEquals("Sara Partner", added.displayName)
+        assertEquals("Partner", added.roleLabel)
+        assertTrue(added.shareTripLocation)
+        assertNotNull(prefs.getTrustedContactsJson())
+
+        // Toggle per-contact location sharing permission off and back on
+        vm.toggleTrustedContactLocationShare(added.peerIdHex)
+        assertFalse(vm.meshState.value.trustedContacts.first().shareTripLocation)
+        vm.toggleTrustedContactLocationShare(added.peerIdHex)
+        assertTrue(vm.meshState.value.trustedContacts.first().shareTripLocation)
+
+        // Start trip sharing with 45m ETA and 15m check-in timer
+        vm.startTripSharing("Sierra Ridge Trail", etaMinutes = 45, checkInMinutes = 15)
+        testScheduler.runCurrent()
+        assertTrue(vm.meshState.value.tripSession.isActive)
+        assertEquals("Sierra Ridge Trail", vm.meshState.value.tripSession.destinationLabel)
+        assertEquals(45, vm.meshState.value.tripSession.etaMinutes)
+        assertEquals(15, vm.meshState.value.tripSession.checkInIntervalMinutes)
+        assertTrue(vm.meshState.value.checkInState is com.example.hal.CheckInTimerState.Armed)
+        assertNotNull(prefs.getActiveTripSessionJson())
+
+        // Check in "I'm OK"
+        vm.checkInTripOk()
+        testScheduler.runCurrent()
+        assertTrue(vm.meshState.value.tripSession.lastStatusSummary.contains("Checked in OK"))
+
+        // End trip safely and disarm check-in timer
+        vm.endTripSharing()
+        testScheduler.runCurrent()
+        assertFalse(vm.meshState.value.tripSession.isActive)
+        assertTrue(vm.meshState.value.checkInState is com.example.hal.CheckInTimerState.Inactive)
+
+        // Remove contact
+        vm.removeTrustedContact(added.peerIdHex)
+        assertTrue(vm.meshState.value.trustedContacts.isEmpty())
+    }
+
+    @Test
+    fun `setAppLanguage updates uiState and persists across all 10 languages`() = runTest(testDispatcher) {
+        val fakeApp = Application()
+        val prefs = InMemoryShellPreferences()
+        val vm = AegisCommandViewModel(
+            application = fakeApp,
+            prefs = prefs,
+            provisioningRepo = ProvisioningRepository(fakeApp),
+            llmEngine = StubReadyLlmEngine(),
+        )
+        advanceUntilIdle()
+
+        assertEquals(com.example.i18n.AegisLanguage.EN, vm.uiState.value.appLanguage)
+
+        com.example.i18n.AegisLanguage.entries.forEach { lang ->
+            vm.setAppLanguage(lang)
+            assertEquals(lang, vm.uiState.value.appLanguage)
+            assertEquals(lang, prefs.getAppLanguage())
+        }
+    }
+
+    @Test
+    fun `setAiUserEnabled unloads Gemma, blocks AI chat while keeping offline tools active, and setPreferredAiBackend persists`() = runTest(testDispatcher) {
+        val fakeApp = Application()
+        val prefs = InMemoryShellPreferences()
+        val engine = StubReadyLlmEngine()
+        val vm = AegisCommandViewModel(
+            application = fakeApp,
+            prefs = prefs,
+            provisioningRepo = ProvisioningRepository(fakeApp),
+            llmEngine = engine,
+        )
+        advanceUntilIdle()
+
+        assertTrue(vm.uiState.value.isAiUserEnabled)
+        assertEquals(null, vm.uiState.value.preferredBackendOverride)
+
+        // Override delegate backend to CPU and verify persistence
+        vm.setPreferredAiBackend(InferenceBackend.CPU)
+        assertEquals(InferenceBackend.CPU, vm.uiState.value.preferredBackendOverride)
+        assertEquals(InferenceBackend.CPU, prefs.getPreferredAiBackend())
+
+        // Disable On-Device AI
+        vm.setAiUserEnabled(false)
+        assertFalse(vm.uiState.value.isAiUserEnabled)
+        assertFalse(prefs.isAiUserEnabled())
+        assertEquals(LlmEngineState.Unloaded, vm.uiState.value.llmState)
+        assertTrue(vm.uiState.value.modelBannerMessage?.contains("disabled by user") == true)
+
+        // Submitting a prompt while AI is disabled returns an immediate offline guidance card
+        vm.submitUserMessage("Check water purification steps")
+        val assistantMsg = vm.uiState.value.chatItems.filterIsInstance<ChatItem.AssistantMessage>().last()
+        assertFalse(assistantMsg.isStreaming)
+        assertTrue(assistantMsg.errorMessage?.contains("currently disabled") == true)
+
+        // Offline SOS & Navigation still work while AI is disabled
+        vm.armSosBeacon("Offline SOS with AI disabled")
+        testScheduler.runCurrent()
+        assertTrue(vm.uiState.value.isSosArmed)
+        vm.cancelSosBeacon()
+        testScheduler.runCurrent()
+
+        // Re-enable On-Device AI
+        vm.setAiUserEnabled(true)
+        assertTrue(vm.uiState.value.isAiUserEnabled)
+        assertTrue(prefs.isAiUserEnabled())
     }
 }

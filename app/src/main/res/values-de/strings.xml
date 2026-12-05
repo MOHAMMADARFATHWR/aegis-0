@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">AEGIS-0</string>
+    <string name="safety_disclaimer">AEGIS-0 ist eine Offline-Entscheidungshilfe und kein Ersatz für Rettungsdienste oder medizinische Versorgung. Nutzen Sie bei Verfügbarkeit zuerst Mobilfunk- oder Satelliten-Notrufe.</string>
+    <string name="rf_silent_on_label">FUNKSTILLE</string>
+    <string name="rf_silent_hold_hint">0,8 s halten</string>
+    <string name="nav_command">Kommando</string>
+    <string name="nav_nav">Nav</string>
+    <string name="nav_mesh">Mesh</string>
+    <string name="nav_intel">Intel</string>
+    <string name="command_input_hint">AEGIS-0 fragen (offline)…</string>
+    <string name="provisioning_title">Offline-Bereitstellungsliste</string>
+    <string name="provisioning_subtitle">Lokale Dateien wählen. Karten, Kompass, Mesh und Handbücher funktionieren ohne KI-Modell.</string>
+    <string name="unverified_vault_tag">⚠ Nicht aus Tresor: prüfen</string>
+    <string name="plant_id_caveat">⚠ Wildpflanzen niemals allein aufgrund einer KI-Bilderkennung verzehren.</string>
+    <string name="settings_title">Feldeinstellungen</string>
+    <string name="settings_subtitle">Einheiten, Bildschirmschutz, Energieprofil und Tresorsicherheit.</string>
+    <string name="peer_qr_title">Knoten-ID QR</string>
+    <string name="morse_fullscreen_title">OPTISCHES MORSE-LEUCHTFEUER</string>
+    <string name="triage_viewer_title">Feld-Triage-Protokoll</string>
+</resources>

@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">AEGIS-0</string>
+    <string name="safety_disclaimer">AEGIS-0 أداة مساعدة للقرار دون اتصال، وليست بديلاً عن خدمات الطوارئ أو الرعاية الطبية. إذا توفر اتصال طوارئ خلوي أو عبر الأقمار الصناعية فاستخدمه أولاً.</string>
+    <string name="rf_silent_on_label">صمت لاسلكي</string>
+    <string name="rf_silent_hold_hint">اضغط 0.8 ثانية</string>
+    <string name="nav_command">القيادة</string>
+    <string name="nav_nav">الملاحة</string>
+    <string name="nav_mesh">الشبكة</string>
+    <string name="nav_intel">الاستخبارات</string>
+    <string name="command_input_hint">اسأل AEGIS-0 (دون اتصال)…</string>
+    <string name="provisioning_title">قائمة التجهيز دون اتصال</string>
+    <string name="provisioning_subtitle">اختر الملفات المحلية. تعمل الخرائط والبوصلة والشبكة والأدلة دون نموذج الذكاء الاصطناعي.</string>
+    <string name="unverified_vault_tag">⚠ غير موثق من الخزنة: تحقق</string>
+    <string name="plant_id_caveat">⚠ لا تتناول النباتات البرية اعتماداً على التعرف البصري بالذكاء الاصطناعي فقط.</string>
+    <string name="settings_title">الإعدادات الميدانية</string>
+    <string name="settings_subtitle">الوحدات، حماية الشاشة، ملف الطاقة، وأمن الخزنة.</string>
+    <string name="peer_qr_title">رمز QR لهوية العقدة</string>
+    <string name="morse_fullscreen_title">منارة مورس الضوئية</string>
+    <string name="triage_viewer_title">بروتوكول الفرز الميداني</string>
+</resources>

@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">AEGIS-0</string>
+    <string name="safety_disclaimer">AEGIS-0 একটি অফলাইন সিদ্ধান্ত সহায়ক, জরুরি পরিষেবা বা চিকিৎসা সেবার বিকল্প নয়। সেলুলার বা স্যাটেলাইট জরুরি কল উপলব্ধ থাকলে প্রথমে সেটি ব্যবহার করুন।</string>
+    <string name="rf_silent_on_label">সম্প্রচার বন্ধ</string>
+    <string name="rf_silent_hold_hint">0.8s ধরে রাখুন</string>
+    <string name="nav_command">কমান্ড</string>
+    <string name="nav_nav">ন্যাভ</string>
+    <string name="nav_mesh">মেশ</string>
+    <string name="nav_intel">ইনটেল</string>
+    <string name="command_input_hint">AEGIS-0-কে জিজ্ঞাসা করুন (অফলাইন)…</string>
+    <string name="provisioning_title">অফলাইন প্রভিশনিং চেকলিস্ট</string>
+    <string name="provisioning_subtitle">স্থানীয় ফাইল নির্বাচন করুন। মানচিত্র, কম্পাস, মেশ এবং ম্যানুয়াল AI মডেল ছাড়াই কাজ করে।</string>
+    <string name="unverified_vault_tag">⚠ ভল্ট থেকে যাচাইকৃত নয়: যাচাই করুন</string>
+    <string name="plant_id_caveat">⚠ শুধুমাত্র AI শনাক্তকরণের উপর ভিত্তি করে বন্য গাছপালা খাবেন না।</string>
+    <string name="settings_title">ফিল্ড সেটিংস</string>
+    <string name="settings_subtitle">একক, ডিসপ্লে সুরক্ষা, পাওয়ার প্রোফাইল এবং ভল্ট নিরাপত্তা।</string>
+    <string name="peer_qr_title">নোড পরিচয় QR</string>
+    <string name="morse_fullscreen_title">অপটিক্যাল মোর্স বিকন</string>
+    <string name="triage_viewer_title">ফিল্ড ট্রায়াজ প্রোটোকল</string>
+</resources>

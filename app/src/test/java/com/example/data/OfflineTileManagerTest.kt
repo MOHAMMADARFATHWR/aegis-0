@@ -130,4 +130,112 @@ class OfflineTileManagerTest {
         assertTrue(ua.contains("AEGIS-0-TacticalNav"))
         assertTrue(ua.contains("OpenStreetMap"))
     }
+
+    @Test
+    fun `OfflineRegionCatalog search and nearestTo discover country packs within tile limits`() {
+        assertTrue(OfflineRegionCatalog.allPacks.isNotEmpty())
+        OfflineRegionCatalog.allPacks.forEach { pack ->
+            assertTrue(
+                "Pack ${pack.id} estimatedTiles (${pack.estimatedTiles}) must be within MAX_ESTIMATED_TILES",
+                pack.estimatedTiles in 1L..OfflineTileEstimator.MAX_ESTIMATED_TILES,
+            )
+            assertTrue(pack.estimatedBytes > 0L)
+        }
+
+        val indiaPacks = OfflineRegionCatalog.search(query = "India")
+        assertTrue(indiaPacks.any { it.id == "in_ka_bengaluru" })
+        assertTrue(indiaPacks.all { it.countryIso == "IN" })
+
+        val europePacks = OfflineRegionCatalog.search(continent = RegionContinent.EUROPE)
+        assertTrue(europePacks.any { it.id == "de_be_berlin" })
+        assertTrue(europePacks.all { it.continent == RegionContinent.EUROPE })
+
+        val nearestToBengaluru = OfflineRegionCatalog.nearestTo(12.9750, 77.5900)
+        assertEquals("in_ka_bengaluru", nearestToBengaluru?.first?.id)
+        assertTrue((nearestToBengaluru?.second ?: 999.0) < 5.0)
+    }
+
+    @Test
+    fun `encodeMetadata and decodeMetadata preserve catalogId countryIso and packVersion`() {
+        val pack = OfflineRegionCatalog.byId("in_ka_bengaluru")!!
+        val req = pack.toAreaRequest().copy(packVersion = 202611)
+        val encoded = OfflineTileEstimator.encodeMetadata(req, createdAtMs = 1_730_000_000_000L)
+        val decoded = OfflineTileEstimator.decodeMetadata(encoded)
+
+        assertEquals(pack.displayTitle, decoded.name)
+        assertEquals("in_ka_bengaluru", decoded.catalogId)
+        assertEquals("IN", decoded.countryIso)
+        assertEquals(202611, decoded.packVersion)
+    }
+
+    @Test
+    fun `verifyIntegrity validates completed pack and detects zero-byte corruption`() {
+        val healthySummary = OfflineRegionSummary(
+            regionId = 42L,
+            name = "India — Bengaluru & Karnataka Core",
+            centerLat = 12.9716,
+            centerLon = 77.5946,
+            radiusKm = 16.0,
+            boundsNorth = 13.115,
+            boundsSouth = 12.827,
+            boundsEast = 77.742,
+            boundsWest = 77.447,
+            minZoom = 10.0,
+            maxZoom = 15.0,
+            completedResources = 640L,
+            requiredResources = 640L,
+            completedBytes = 14_080_000L,
+            status = OfflineCacheStatus.COMPLETE,
+            catalogId = "in_ka_bengaluru",
+            countryIso = "IN",
+            packVersion = OfflineRegionCatalog.CURRENT_PACK_VERSION,
+        )
+
+        val healthyReport = OfflineTileEstimator.verifyIntegrity(healthySummary)
+        assertTrue(healthyReport.isHealthy)
+        assertTrue(healthyReport.boundsValid)
+        assertTrue(healthyReport.zoomRangeValid)
+        assertTrue(healthyReport.resourcesComplete)
+        assertTrue(healthyReport.payloadNonEmpty)
+        assertEquals(8, healthyReport.manifestSha256Short.length)
+        assertTrue(healthyReport.summaryMessage.startsWith("Pack verified:"))
+
+        val corruptedZeroBytes = healthySummary.copy(completedBytes = 0L, completedResources = 0L)
+        val failedReport = OfflineTileEstimator.verifyIntegrity(corruptedZeroBytes)
+        assertFalse(failedReport.isHealthy)
+        assertFalse(failedReport.payloadNonEmpty)
+        assertTrue(failedReport.summaryMessage.contains("Integrity failed"))
+    }
+
+    @Test
+    fun `OfflineRegionSummary detects updateAvailable for outdated packVersion or stale timestamp`() {
+        val upToDate = OfflineRegionSummary(
+            regionId = 7L,
+            name = "Germany — Berlin & Brandenburg Core",
+            centerLat = 52.52,
+            centerLon = 13.405,
+            radiusKm = 14.0,
+            boundsNorth = 52.65,
+            boundsSouth = 52.39,
+            boundsEast = 13.61,
+            boundsWest = 13.20,
+            minZoom = 10.0,
+            maxZoom = 15.0,
+            completedResources = 500L,
+            requiredResources = 500L,
+            completedBytes = 11_000_000L,
+            status = OfflineCacheStatus.COMPLETE,
+            createdAtMs = System.currentTimeMillis(),
+            packVersion = OfflineRegionCatalog.CURRENT_PACK_VERSION,
+        )
+        assertFalse(upToDate.updateAvailable)
+
+        val olderVersion = upToDate.copy(packVersion = OfflineRegionCatalog.CURRENT_PACK_VERSION - 1)
+        assertTrue(olderVersion.updateAvailable)
+
+        val olderThan30Days = upToDate.copy(
+            createdAtMs = System.currentTimeMillis() - OfflineTileEstimator.PACK_STALE_THRESHOLD_MS - 60_000L,
+        )
+        assertTrue(olderThan30Days.updateAvailable)
+    }
 }

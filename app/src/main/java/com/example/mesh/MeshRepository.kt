@@ -386,6 +386,34 @@ class MeshRepository(
         upsertPeer(existing.copy(verified = verified))
     }
 
+    suspend fun registerTrustedContactKeys(contact: TrustedContact) {
+        val peerId = contact.peerIdHex.lowercase()
+        val edPub = contact.ed25519PubHex.hexToByteArrayOrNull(32)
+        val xPub = contact.x25519PubHex.hexToByteArrayOrNull(32)
+        if (edPub != null && xPub != null) {
+            peerKeyCache[peerId] = edPub to xPub
+        }
+        if (contact.sasVerified) {
+            verifiedPeerIds.add(peerId)
+        } else {
+            verifiedPeerIds.remove(peerId)
+        }
+        val existing = _livePeers.value.firstOrNull { it.peerId == peerId }
+        val peer = MeshPeerEntity(
+            peerId = peerId,
+            displayName = contact.displayName,
+            publicKeyHex = contact.ed25519PubHex.ifBlank { existing?.publicKeyHex.orEmpty() },
+            verified = contact.sasVerified,
+            lastRssi = existing?.lastRssi ?: -65,
+            lastSeenMs = existing?.lastSeenMs ?: contact.addedAtMs,
+        )
+        upsertPeer(peer)
+    }
+
+    fun getCachedX25519PubHex(peerIdHex: String): String? {
+        return peerKeyCache[peerIdHex.lowercase()]?.second?.toHexString()
+    }
+
     fun shortAuthStringForPeer(peerPublicKeyHex: String): String? {
         val pub = peerPublicKeyHex.hexToByteArrayOrNull(32) ?: return null
         return crypto.shortAuthStringForPeer(pub)

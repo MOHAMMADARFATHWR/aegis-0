@@ -117,6 +117,7 @@ import com.example.data.db.RfObservationEntity
 import com.example.hal.CheckInTimerState
 import com.example.hal.MorseEncoder
 import com.example.hal.SolarTimesResult
+import com.example.i18n.EmergencyInstructionGuard
 import com.example.ui.components.FloatingDockReservedHeight
 import com.example.ui.theme.AegisShapes
 import com.example.ui.theme.AegisTheme
@@ -1402,6 +1403,13 @@ private fun TriageProtocolSheet(
                 .testTag("triage_protocol_sheet"),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            val currentLanguage = AegisTheme.language
+            val headerGuard = EmergencyInstructionGuard.resolveInstruction(
+                instructionId = "${card.id}_protocol",
+                canonicalEnglishText = card.title,
+                targetLanguage = currentLanguage,
+            )
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1426,6 +1434,22 @@ private fun TriageProtocolSheet(
                 }
             }
 
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(AegisShapes.Pill)
+                    .background(colors.warningTint)
+                    .border(AegisShapes.BorderWidth, colors.warning.copy(alpha = 0.5f), AegisShapes.Pill)
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .testTag("triage_review_guard_badge"),
+            ) {
+                Text(
+                    text = "SAFETY REVIEW GUARD: ${headerGuard.reviewBadge}",
+                    style = type.log.copy(fontWeight = FontWeight.Bold),
+                    color = colors.warning,
+                )
+            }
+
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1444,6 +1468,11 @@ private fun TriageProtocolSheet(
 
             card.steps.forEachIndexed { idx, step ->
                 val done = checkedSteps[idx] == true
+                val guardedStep = EmergencyInstructionGuard.resolveInstruction(
+                    instructionId = "${card.id}_step_$idx",
+                    canonicalEnglishText = step,
+                    targetLanguage = currentLanguage,
+                )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1474,7 +1503,7 @@ private fun TriageProtocolSheet(
                             color = if (done) colors.secondary else colors.primary,
                         )
                         Text(
-                            text = step,
+                            text = guardedStep.text,
                             style = type.body,
                             color = colors.textPrimary,
                         )

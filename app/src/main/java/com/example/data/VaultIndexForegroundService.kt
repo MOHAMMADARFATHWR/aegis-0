@@ -88,6 +88,12 @@ class VaultIndexForegroundService : Service() {
             .build()
     }
 
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        indexJob?.cancel()
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        stopSelf(startId)
+    }
+
     override fun onDestroy() {
         indexJob?.cancel()
         scope.cancel()

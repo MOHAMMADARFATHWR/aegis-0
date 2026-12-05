@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">AEGIS-0</string>
+    <string name="safety_disclaimer">AEGIS-0 est une aide à la décision hors ligne et ne remplace pas les services d’urgence ou les soins médicaux. Si un appel d’urgence cellulaire ou satellite est disponible, utilisez-le en priorité.</string>
+    <string name="rf_silent_on_label">SILENCE RF</string>
+    <string name="rf_silent_hold_hint">Maintenir 0,8 s</string>
+    <string name="nav_command">Commande</string>
+    <string name="nav_nav">Nav</string>
+    <string name="nav_mesh">Maillage</string>
+    <string name="nav_intel">Intel</string>
+    <string name="command_input_hint">Demander à AEGIS-0 (hors ligne)…</string>
+    <string name="provisioning_title">Liste d’approvisionnement hors ligne</string>
+    <string name="provisioning_subtitle">Importez des fichiers locaux. Cartes, boussole, maillage et manuels fonctionnent sans le modèle IA.</string>
+    <string name="unverified_vault_tag">⚠ Hors coffre : à vérifier</string>
+    <string name="plant_id_caveat">⚠ Ne consommez jamais de plantes sauvages sur la seule identification visuelle IA.</string>
+    <string name="settings_title">Paramètres Terrain</string>
+    <string name="settings_subtitle">Unités, protection d’écran, profil d’énergie et sécurité du coffre.</string>
+    <string name="peer_qr_title">QR d’identité du nœud</string>
+    <string name="morse_fullscreen_title">BALISE MORSE OPTIQUE</string>
+    <string name="triage_viewer_title">Protocole de triage terrain</string>
+</resources>

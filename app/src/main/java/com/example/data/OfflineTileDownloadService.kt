@@ -45,6 +45,9 @@ class OfflineTileDownloadService : Service() {
                 val radiusKm = intent.getDoubleExtra(EXTRA_RADIUS_KM, 10.0)
                 val minZoom = intent.getDoubleExtra(EXTRA_MIN_ZOOM, 10.0)
                 val maxZoom = intent.getDoubleExtra(EXTRA_MAX_ZOOM, 15.0)
+                val catalogId = intent.getStringExtra(EXTRA_CATALOG_ID)
+                val countryIso = intent.getStringExtra(EXTRA_COUNTRY_ISO)
+                val packVersion = intent.getIntExtra(EXTRA_PACK_VERSION, OfflineRegionCatalog.CURRENT_PACK_VERSION)
                 if (!lat.isNaN() && !lon.isNaN()) {
                     if (!startForegroundSafe(buildNotification("Pre-caching $name", "Preparing tile pyramid…", 0, ongoing = true))) {
                         stopSelf()
@@ -65,6 +68,9 @@ class OfflineTileDownloadService : Service() {
                             radiusKm = radiusKm,
                             minZoom = minZoom,
                             maxZoom = maxZoom,
+                            catalogId = catalogId,
+                            countryIso = countryIso,
+                            packVersion = packVersion,
                         ),
                         onFailed = {
                             stopForeground(STOP_FOREGROUND_DETACH)
@@ -90,6 +96,33 @@ class OfflineTileDownloadService : Service() {
                     }
                     observeDownloadProgress(manager)
                     manager.resumeRegion(regionId)
+                }
+            }
+
+            ACTION_UPDATE -> {
+                val regionId = intent.getLongExtra(EXTRA_REGION_ID, -1L)
+                if (regionId >= 0L) {
+                    if (!startForegroundSafe(buildNotification("Updating offline pack", "Refreshing region tiles…", 0, ongoing = true))) {
+                        stopSelf()
+                        return START_NOT_STICKY
+                    }
+                    observeDownloadProgress(manager)
+                    val target = manager.regionsFlow.value.firstOrNull { it.regionId == regionId }
+                    if (target != null) {
+                        scope.launch(Dispatchers.IO) {
+                            runCatching {
+                                OsmGraphRepository.getInstance(applicationContext)
+                                    .downloadAndCacheArea(target.centerLat, target.centerLon, target.radiusKm)
+                            }
+                        }
+                    }
+                    manager.updateRegion(
+                        regionId = regionId,
+                        onFailed = {
+                            stopForeground(STOP_FOREGROUND_DETACH)
+                            stopSelf()
+                        },
+                    )
                 }
             }
 
@@ -183,6 +216,12 @@ class OfflineTileDownloadService : Service() {
         }
     }
 
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        monitorJob?.cancel()
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        stopSelf(startId)
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
@@ -198,6 +237,7 @@ class OfflineTileDownloadService : Service() {
         const val ACTION_START_CACHE = "com.example.action.OFFLINE_TILES_START"
         const val ACTION_PAUSE = "com.example.action.OFFLINE_TILES_PAUSE"
         const val ACTION_RESUME = "com.example.action.OFFLINE_TILES_RESUME"
+        const val ACTION_UPDATE = "com.example.action.OFFLINE_TILES_UPDATE"
         const val ACTION_DELETE = "com.example.action.OFFLINE_TILES_DELETE"
 
         const val EXTRA_NAME = "region_name"
@@ -206,6 +246,9 @@ class OfflineTileDownloadService : Service() {
         const val EXTRA_RADIUS_KM = "radius_km"
         const val EXTRA_MIN_ZOOM = "min_zoom"
         const val EXTRA_MAX_ZOOM = "max_zoom"
+        const val EXTRA_CATALOG_ID = "catalog_id"
+        const val EXTRA_COUNTRY_ISO = "country_iso"
+        const val EXTRA_PACK_VERSION = "pack_version"
         const val EXTRA_REGION_ID = "region_id"
 
         fun startAreaCache(context: Context, request: OfflineAreaRequest) {
@@ -217,6 +260,9 @@ class OfflineTileDownloadService : Service() {
                 putExtra(EXTRA_RADIUS_KM, request.radiusKm)
                 putExtra(EXTRA_MIN_ZOOM, request.minZoom)
                 putExtra(EXTRA_MAX_ZOOM, request.maxZoom)
+                request.catalogId?.let { putExtra(EXTRA_CATALOG_ID, it) }
+                request.countryIso?.let { putExtra(EXTRA_COUNTRY_ISO, it) }
+                putExtra(EXTRA_PACK_VERSION, request.packVersion)
             }
             runCatching { ContextCompat.startForegroundService(context, intent) }
                 .onFailure { OfflineTileManager.getInstance(context).startDownloadRegion(request) }
@@ -238,6 +284,15 @@ class OfflineTileDownloadService : Service() {
             }
             runCatching { ContextCompat.startForegroundService(context, intent) }
                 .onFailure { OfflineTileManager.getInstance(context).resumeRegion(regionId) }
+        }
+
+        fun updateRegion(context: Context, regionId: Long) {
+            val intent = Intent(context, OfflineTileDownloadService::class.java).apply {
+                action = ACTION_UPDATE
+                putExtra(EXTRA_REGION_ID, regionId)
+            }
+            runCatching { ContextCompat.startForegroundService(context, intent) }
+                .onFailure { OfflineTileManager.getInstance(context).updateRegion(regionId) }
         }
 
         fun deleteRegion(context: Context, regionId: Long) {

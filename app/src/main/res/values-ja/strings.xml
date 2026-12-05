@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">AEGIS-0</string>
+    <string name="safety_disclaimer">AEGIS-0はオフライン意思決定支援ツールであり、緊急通報サービスや医療行為の代替ではありません。携帯電話や衛星による緊急通報が利用可能な場合は、そちらを優先してください。</string>
+    <string name="rf_silent_on_label">送信停止</string>
+    <string name="rf_silent_hold_hint">0.8秒長押し</string>
+    <string name="nav_command">コマンド</string>
+    <string name="nav_nav">ナビ</string>
+    <string name="nav_mesh">メッシュ</string>
+    <string name="nav_intel">インテル</string>
+    <string name="command_input_hint">AEGIS-0に質問（オフライン）…</string>
+    <string name="provisioning_title">オフライン準備チェックリスト</string>
+    <string name="provisioning_subtitle">ローカルファイルを選択してください。地図、コンパス、メッシュ、マニュアル検索はAIモデルなしで動作します。</string>
+    <string name="unverified_vault_tag">⚠ 保管庫未検証：要確認</string>
+    <string name="plant_id_caveat">⚠ AIの画像識別のみに基づいて野生植物を摂取しないでください。</string>
+    <string name="settings_title">フィールド設定</string>
+    <string name="settings_subtitle">単位、画面保護、電源プロファイル、保管庫セキュリティ。</string>
+    <string name="peer_qr_title">ノードID QR</string>
+    <string name="morse_fullscreen_title">光学モールスビーコン</string>
+    <string name="triage_viewer_title">フィールドトリアージ手順</string>
+</resources>

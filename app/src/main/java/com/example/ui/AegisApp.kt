@@ -45,11 +45,13 @@ import com.example.agent.LlmEngineState
 import com.example.data.GemmaModelCatalog
 import com.example.data.OfflineAreaRequest
 import com.example.data.OfflineRegionSummary
+import com.example.i18n.AegisLanguage
 import com.example.mesh.MeshChannel
 import com.example.mesh.SosEmergencyType
 import com.example.ui.components.AegisBackdrop
 import com.example.ui.components.FloatingNavDock
 import com.example.ui.components.GlobalStatusStrip
+import com.example.ui.components.ModeSelectorOverlay
 import com.example.ui.components.StatusDetailBottomSheet
 import com.example.ui.components.TacticalNavRail
 import com.example.ui.screens.ActiveNavigationTarget
@@ -67,6 +69,7 @@ import com.example.ui.screens.ProvisioningChecklistSheet
 import com.example.ui.state.AegisCommandViewModel
 import com.example.ui.state.AegisDestination
 import com.example.ui.state.AegisShellState
+import com.example.ui.state.AppOperatingMode
 import com.example.ui.theme.AegisShapes
 import com.example.ui.theme.AegisTheme
 
@@ -130,6 +133,8 @@ fun AegisApp(
         onPauseOfflineRegion = viewModel::pauseOfflineRegion,
         onResumeOfflineRegion = viewModel::resumeOfflineRegion,
         onDeleteOfflineRegion = viewModel::deleteOfflineRegion,
+        onVerifyOfflineRegion = viewModel::verifyOfflineRegion,
+        onUpdateOfflineRegion = viewModel::updateOfflineRegion,
         onViewOfflineRegion = viewModel::viewOfflineRegionOnMap,
         onDismissTileCacheNotice = viewModel::dismissTileCacheNotice,
         onMapCameraCenterChanged = viewModel::updateMapCameraCenter,
@@ -155,6 +160,13 @@ fun AegisApp(
         onDismissSosAlert = viewModel::dismissDetectedSosAlert,
         onRefreshMeshPermissions = viewModel::refreshMeshPermissions,
         computeSasForPeer = viewModel::computeSasForPeer,
+        onAddTrustedContactByInvite = viewModel::addTrustedContactByInvite,
+        onRemoveTrustedContact = viewModel::removeTrustedContact,
+        onToggleTrustedContactLocation = viewModel::toggleTrustedContactLocationShare,
+        onStartTripSharing = viewModel::startTripSharing,
+        onCheckInTripOk = viewModel::checkInTripOk,
+        onEndTripSharing = viewModel::endTripSharing,
+        onDispatchCircleAlert = viewModel::dispatchTrustedCircleAlert,
         onSelectIntelTab = viewModel::selectIntelTab,
         onTriggerRfScan = viewModel::triggerRfScan,
         onSetRfRetentionHours = viewModel::setRfRetentionHours,
@@ -176,6 +188,11 @@ fun AegisApp(
             viewModel.executePanicWipe(wipeAssets, onFinishAfterPanicWipe)
         },
         onUnlockWithPin = viewModel::unlockWithPin,
+        onSelectOperatingMode = viewModel::setAppOperatingMode,
+        onReopenModeSelector = viewModel::reopenModeOnboarding,
+        onSelectLanguage = viewModel::setAppLanguage,
+        onToggleAiEnabled = viewModel::setAiUserEnabled,
+        onSelectAiBackend = viewModel::setPreferredAiBackend,
         modifier = modifier,
     )
 }
@@ -230,6 +247,8 @@ fun AegisShellContent(
     onPauseOfflineRegion: (Long) -> Unit = {},
     onResumeOfflineRegion: (Long) -> Unit = {},
     onDeleteOfflineRegion: (Long) -> Unit = {},
+    onVerifyOfflineRegion: (Long) -> Unit = {},
+    onUpdateOfflineRegion: (Long) -> Unit = {},
     onViewOfflineRegion: (OfflineRegionSummary) -> Unit = {},
     onDismissTileCacheNotice: () -> Unit = {},
     onMapCameraCenterChanged: (Double, Double) -> Unit = { _, _ -> },
@@ -255,6 +274,13 @@ fun AegisShellContent(
     onDismissSosAlert: (String) -> Unit = {},
     onRefreshMeshPermissions: () -> Unit = {},
     computeSasForPeer: (String) -> String? = { null },
+    onAddTrustedContactByInvite: (String, String?, String) -> Unit = { _, _, _ -> },
+    onRemoveTrustedContact: (String) -> Unit = {},
+    onToggleTrustedContactLocation: (String) -> Unit = {},
+    onStartTripSharing: (String, Int, Int) -> Unit = { _, _, _ -> },
+    onCheckInTripOk: () -> Unit = {},
+    onEndTripSharing: () -> Unit = {},
+    onDispatchCircleAlert: (String) -> Unit = {},
     onSelectIntelTab: (IntelSubTab) -> Unit = {},
     onTriggerRfScan: (List<String>) -> Unit = {},
     onSetRfRetentionHours: (Int) -> Unit = {},
@@ -274,6 +300,11 @@ fun AegisShellContent(
     onClearPins: () -> Unit = {},
     onExecutePanicWipe: (Boolean) -> Unit = {},
     onUnlockWithPin: (String) -> Unit = {},
+    onSelectOperatingMode: (AppOperatingMode) -> Unit = {},
+    onReopenModeSelector: () -> Unit = {},
+    onSelectLanguage: (AegisLanguage) -> Unit = {},
+    onToggleAiEnabled: (Boolean) -> Unit = {},
+    onSelectAiBackend: (InferenceBackend?) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = AegisTheme.colors
@@ -294,6 +325,14 @@ fun AegisShellContent(
                 onOpenSheet = { onOpenStatusSheet(it) },
                 onToggleRfSilent = onToggleRfSilent,
                 onOpenSettings = onOpenSettings,
+                onToggleOperatingMode = {
+                    val nextMode = if (state.appOperatingMode == AppOperatingMode.EVERYDAY) {
+                        AppOperatingMode.FIELD
+                    } else {
+                        AppOperatingMode.EVERYDAY
+                    }
+                    onSelectOperatingMode(nextMode)
+                },
             )
 
             Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -302,6 +341,7 @@ fun AegisShellContent(
                         currentDestination = state.currentDestination,
                         isSosArmed = state.isSosArmed,
                         onNavigate = onNavigate,
+                        operatingMode = state.appOperatingMode,
                     )
                 }
 
@@ -377,6 +417,14 @@ fun AegisShellContent(
                             onDismissSosAlert = onDismissSosAlert,
                             onPermissionsUpdated = onRefreshMeshPermissions,
                             computeSasForPeer = computeSasForPeer,
+                            onAddTrustedContactByInvite = onAddTrustedContactByInvite,
+                            onRemoveTrustedContact = onRemoveTrustedContact,
+                            onToggleTrustedContactLocation = onToggleTrustedContactLocation,
+                            onStartTripSharing = onStartTripSharing,
+                            onCheckInTripOk = onCheckInTripOk,
+                            onEndTripSharing = onEndTripSharing,
+                            onDispatchCircleAlert = onDispatchCircleAlert,
+                            initiallyExpandTrustedCircle = true,
                         )
 
                         AegisDestination.INTEL -> IntelScreen(
@@ -416,6 +464,7 @@ fun AegisShellContent(
                 visible = state.dockVisible,
                 isSosArmed = state.isSosArmed,
                 onNavigate = onNavigate,
+                operatingMode = state.appOperatingMode,
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
@@ -432,6 +481,8 @@ fun AegisShellContent(
                 onOpenProvisioning = onOpenProvisioning,
                 onNavigateTo = onNavigate,
                 onOpenSettings = onOpenSettings,
+                onToggleAiEnabled = onToggleAiEnabled,
+                onSelectAiBackend = onSelectAiBackend,
             )
         }
 
@@ -449,6 +500,10 @@ fun AegisShellContent(
                 onConfigurePins = onConfigurePins,
                 onClearPins = onClearPins,
                 onExecutePanicWipe = onExecutePanicWipe,
+                onSelectOperatingMode = onSelectOperatingMode,
+                onReopenModeSelector = onReopenModeSelector,
+                onSelectLanguage = onSelectLanguage,
+                onToggleAiEnabled = onToggleAiEnabled,
             )
         }
 
@@ -463,9 +518,13 @@ fun AegisShellContent(
                 downloadStatus = state.modelDownloadStatus,
                 recommendedModel = GemmaModelCatalog.byId(state.recommendedModelId.orEmpty()),
                 aiAvailable = state.deviceTier.llmSupported,
+                isAiUserEnabled = state.isAiUserEnabled,
+                thermalLabel = state.thermalLabel,
+                compatibilitySummary = state.modelCompatibilitySummary,
                 availableModelStorageBytes = state.availableModelStorageBytes,
                 onStartModelDownload = onStartModelDownload,
                 onPauseModelDownload = onPauseModelDownload,
+                onToggleAiEnabled = onToggleAiEnabled,
             )
         }
 
@@ -485,9 +544,18 @@ fun AegisShellContent(
                 onResumeRegion = onResumeOfflineRegion,
                 onDeleteRegion = onDeleteOfflineRegion,
                 onViewRegion = onViewOfflineRegion,
+                onVerifyRegion = onVerifyOfflineRegion,
+                onUpdateRegion = onUpdateOfflineRegion,
                 onDismissNotice = onDismissTileCacheNotice,
                 graphStats = navState.offlineGraphStats,
                 onCacheRoads = onCacheOsmRoads,
+            )
+        }
+
+        if (!state.hasCompletedModeOnboarding && !state.isLockedWithPin) {
+            ModeSelectorOverlay(
+                initialMode = state.appOperatingMode,
+                onConfirmMode = onSelectOperatingMode,
             )
         }
 

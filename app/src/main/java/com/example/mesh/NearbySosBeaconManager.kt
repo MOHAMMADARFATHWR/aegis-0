@@ -66,8 +66,14 @@ class NearbySosBeaconManager private constructor(
     @Volatile
     private var bgSubscribed = false
 
+    @Volatile
+    private var nearbyMessagesUnsupported = false
+
     private val messagesClient: MessagesClient? by lazy {
         runCatching {
+            if (nearbyMessagesUnsupported || !hasConfiguredNearbyMessagesApiKey(appContext)) {
+                return@runCatching null
+            }
             val available = GoogleApiAvailability.getInstance()
                 .isGooglePlayServicesAvailable(appContext) == ConnectionResult.SUCCESS
             if (!available) return@runCatching null
@@ -111,13 +117,19 @@ class NearbySosBeaconManager private constructor(
             return
         }
 
-        val client = messagesClient
+        val client = if (nearbyMessagesUnsupported) null else messagesClient
         if (client == null) {
+            val bleReady = hasBlePermissions()
             _state.update {
                 it.copy(
-                    nearbyApiAvailable = false,
-                    isPublishingNearby = false,
-                    statusMessage = "Nearby Messages API unavailable — broadcasting via Bluetooth mesh.",
+                    nearbyApiAvailable = bleReady,
+                    isPublishingNearby = bleReady,
+                    lastPublishedAtMs = if (bleReady) System.currentTimeMillis() else it.lastPublishedAtMs,
+                    statusMessage = if (bleReady) {
+                        "Offline BLE GATT + P2P Mesh SOS broadcasting (${packet.emergencyType.label})"
+                    } else {
+                        "Grant Bluetooth permissions to broadcast offline BLE Mesh SOS."
+                    },
                 )
             }
             return
@@ -170,6 +182,7 @@ class NearbySosBeaconManager private constructor(
                     }
                 }
                 .addOnFailureListener { err ->
+                    recordIfUnsupportedStatus(err)
                     _state.update {
                         it.copy(
                             isPublishingNearby = false,
@@ -178,6 +191,7 @@ class NearbySosBeaconManager private constructor(
                     }
                 }
         }.onFailure { err ->
+            recordIfUnsupportedStatus(err)
             _state.update {
                 it.copy(
                     isPublishingNearby = false,
@@ -192,14 +206,19 @@ class NearbySosBeaconManager private constructor(
             stopAllForRfSilent()
             return
         }
-        val client = messagesClient
+        val client = if (nearbyMessagesUnsupported) null else messagesClient
         if (client == null) {
+            val bleReady = hasBlePermissions()
             _state.update {
                 it.copy(
-                    nearbyApiAvailable = false,
-                    isForegroundSubscribed = false,
-                    isBackgroundScanArmed = false,
-                    statusMessage = "Nearby Messages unavailable — Bluetooth mesh relay listening.",
+                    nearbyApiAvailable = bleReady,
+                    isForegroundSubscribed = bleReady,
+                    isBackgroundScanArmed = bleReady,
+                    statusMessage = if (bleReady) {
+                        "Offline BLE GATT + P2P Mesh listening (background ready)"
+                    } else {
+                        "Bluetooth permission needed for background SOS detection."
+                    },
                 )
             }
             return
@@ -244,6 +263,7 @@ class NearbySosBeaconManager private constructor(
                         }
                     }
                     .addOnFailureListener { err ->
+                        recordIfUnsupportedStatus(err)
                         fgSubscribed = false
                         _state.update {
                             it.copy(statusMessage = "${describeNearbyFailure(err)} — BT Mesh listening.")
@@ -274,6 +294,7 @@ class NearbySosBeaconManager private constructor(
                         }
                     }
                     .addOnFailureListener { err ->
+                        recordIfUnsupportedStatus(err)
                         bgSubscribed = false
                         _state.update {
                             it.copy(
@@ -287,7 +308,7 @@ class NearbySosBeaconManager private constructor(
     }
 
     fun stopPublishing() {
-        val client = messagesClient
+        val client = if (nearbyMessagesUnsupported) null else messagesClient
         val msg = activePublishedMessage
         activePublishedMessage = null
         if (client != null && msg != null) {
@@ -297,7 +318,7 @@ class NearbySosBeaconManager private constructor(
             it.copy(
                 isPublishingNearby = false,
                 statusMessage = if (it.isBackgroundScanArmed) {
-                    "Nearby Messages BLE + BT Mesh listening (background ready)"
+                    "Offline BLE GATT + P2P Mesh listening (background ready)"
                 } else {
                     "Bluetooth mesh listening"
                 },
@@ -307,7 +328,7 @@ class NearbySosBeaconManager private constructor(
 
     fun stopAllForRfSilent() {
         stopPublishing()
-        val client = messagesClient
+        val client = if (nearbyMessagesUnsupported) null else messagesClient
         if (client != null) {
             if (fgSubscribed) {
                 runCatching { client.unsubscribe(foregroundMessageListener) }
@@ -472,9 +493,17 @@ class NearbySosBeaconManager private constructor(
         }
     }
 
+    private fun recordIfUnsupportedStatus(err: Throwable) {
+        val code = (err as? ApiException)?.statusCode
+        if (code == 2802 || code == 2803 || code == 2807) {
+            nearbyMessagesUnsupported = true
+        }
+    }
+
     private fun describeNearbyFailure(err: Throwable): String {
         val code = (err as? ApiException)?.statusCode
         return when (code) {
+            2802 -> "Offline BLE Mesh mode (Nearby Messages cloud opt-in bypassed)"
             null -> "Nearby BLE standby (${err.message ?: "init"})"
             else -> "Nearby BLE status $code"
         }
@@ -484,6 +513,33 @@ class NearbySosBeaconManager private constructor(
         private const val PENDING_INTENT_REQ_CODE = 9411
         private const val CHANNEL_SOS_ALERTS = "aegis_sos_alerts"
         private const val ALERT_NOTIF_BASE_ID = 7100
+        private const val META_NEARBY_API_KEY = "com.google.android.nearby.messages.API_KEY"
+
+        /**
+         * Google Play Services Nearby Messages API logs `E/GoogleApiAvailability: Unexpected error code 2802`
+         * (`NearbyMessagesStatusCodes.APP_NOT_OPTED_IN`) whenever `Nearby.getMessagesClient` is invoked
+         * without a provisioned `com.google.android.nearby.messages.API_KEY` in `AndroidManifest.xml`.
+         * Checking metadata first keeps zero-cloud offline builds error-free while using local BLE GATT
+         * and Nearby Connections (`P2P_CLUSTER`).
+         */
+        fun hasConfiguredNearbyMessagesApiKey(context: Context): Boolean {
+            return runCatching {
+                val appInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    context.packageManager.getApplicationInfo(
+                        context.packageName,
+                        PackageManager.ApplicationInfoFlags.of(PackageManager.GET_META_DATA.toLong()),
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    context.packageManager.getApplicationInfo(
+                        context.packageName,
+                        PackageManager.GET_META_DATA,
+                    )
+                }
+                val apiKey = appInfo.metaData?.getString(META_NEARBY_API_KEY)?.trim()
+                !apiKey.isNullOrEmpty()
+            }.getOrDefault(false)
+        }
 
         @Volatile
         private var instance: NearbySosBeaconManager? = null

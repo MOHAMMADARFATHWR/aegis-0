@@ -101,6 +101,7 @@ import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.data.db.MeshMessageEntity
 import com.example.data.db.MeshPeerEntity
+import com.example.hal.CheckInTimerState
 import com.example.mesh.DeliveryState
 import com.example.mesh.DetectedSosAlert
 import com.example.mesh.MeshChannel
@@ -108,8 +109,11 @@ import com.example.mesh.MeshForegroundService
 import com.example.mesh.NearbySosBeaconState
 import com.example.mesh.SosEmergencyType
 import com.example.mesh.SosState
+import com.example.mesh.TripSafetySession
+import com.example.mesh.TrustedContact
 import com.example.ui.components.FloatingDockReservedHeight
 import com.example.ui.components.QrMatrixCanvas
+import com.example.ui.components.TrustedCircleTripCard
 import com.example.ui.theme.AegisMotion
 import com.example.ui.theme.AegisShapes
 import com.example.ui.theme.AegisTheme
@@ -120,6 +124,7 @@ import kotlin.math.sin
 data class MeshUiState(
     val localCallsign: String = "AEGIS-0000",
     val localQrPayload: String = "",
+    val localInviteUri: String = "",
     val transportLabel: String = "BLE GATT / Nearby",
     val peers: List<MeshPeerEntity> = emptyList(),
     val messages: List<MeshMessageEntity> = emptyList(),
@@ -135,6 +140,9 @@ data class MeshUiState(
     val nearbyBeaconState: NearbySosBeaconState = NearbySosBeaconState(),
     val permissionsGranted: Boolean = true,
     val isBatteryOptimizationExempt: Boolean = true,
+    val trustedContacts: List<TrustedContact> = emptyList(),
+    val tripSession: TripSafetySession = TripSafetySession(),
+    val checkInState: CheckInTimerState = CheckInTimerState.Inactive,
 )
 
 @Composable
@@ -159,6 +167,14 @@ fun MeshScreen(
     onDismissSosAlert: (String) -> Unit = {},
     onPermissionsUpdated: () -> Unit,
     computeSasForPeer: (publicKeyHex: String) -> String?,
+    onAddTrustedContactByInvite: (inviteUri: String, customName: String?, role: String) -> Unit = { _, _, _ -> },
+    onRemoveTrustedContact: (peerIdHex: String) -> Unit = {},
+    onToggleTrustedContactLocation: (peerIdHex: String) -> Unit = {},
+    onStartTripSharing: (destination: String, etaMinutes: Int, checkInMinutes: Int) -> Unit = { _, _, _ -> },
+    onCheckInTripOk: () -> Unit = {},
+    onEndTripSharing: () -> Unit = {},
+    onDispatchCircleAlert: (note: String) -> Unit = {},
+    initiallyExpandTrustedCircle: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     BackHandler { onBackToCommand() }
@@ -488,7 +504,7 @@ fun MeshScreen(
                 .testTag("mesh_channel_security_status"),
         )
 
-        // 4. Detected Nearby SOS Alerts + DTN Message Feed
+        // 4. Trusted Circle & Trip Safety + Detected Nearby SOS Alerts + DTN Message Feed
         LazyColumn(
             modifier = Modifier
                 .weight(1f)
@@ -496,6 +512,27 @@ fun MeshScreen(
                 .testTag("mesh_message_feed"),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            item(key = "trusted_circle_trip_card") {
+                TrustedCircleTripCard(
+                    contacts = meshState.trustedContacts,
+                    tripSession = meshState.tripSession,
+                    checkInState = meshState.checkInState,
+                    localInviteUri = meshState.localInviteUri.ifBlank {
+                        meshState.localQrPayload.ifBlank { "aegis0://invite?callsign=${meshState.localCallsign}" }
+                    },
+                    isRfSilent = isRfSilent,
+                    initiallyExpanded = initiallyExpandTrustedCircle,
+                    onAddContactByInvite = onAddTrustedContactByInvite,
+                    onRemoveContact = onRemoveTrustedContact,
+                    onToggleContactLocationShare = onToggleTrustedContactLocation,
+                    onStartTripSharing = onStartTripSharing,
+                    onCheckInTripOk = onCheckInTripOk,
+                    onEndTripSharing = onEndTripSharing,
+                    onDispatchCircleAlert = onDispatchCircleAlert,
+                    onLocationPermissionResult = { onPermissionsUpdated() },
+                )
+            }
+
             if (meshState.nearbyBeaconState.detectedAlerts.isNotEmpty()) {
                 items(
                     items = meshState.nearbyBeaconState.detectedAlerts,

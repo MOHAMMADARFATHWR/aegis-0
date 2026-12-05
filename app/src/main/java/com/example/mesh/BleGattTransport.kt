@@ -26,19 +26,32 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.ParcelUuid
 import androidx.core.content.ContextCompat
+import com.example.data.AndroidShellPreferences
+import com.example.hal.BatteryReliabilityPolicy
+import com.example.hal.BleScanRateLimiter
+import com.example.ui.state.PowerProfile
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Pure Android BLE GATT + Advertiser/Scanner mesh transport (§9.1).
- * Zero Play Services dependency — runs on de-Googled GrapheneOS/LineageOS devices
- * and honors RF-Silent by immediately stopping GATT server/clients, advertising, and scanning.
+ * Zero Play Services dependency — runs on de-Googled GrapheneOS/LineageOS devices,
+ * enforces Android's 5-scan/30s BLE rate limit via [BleScanRateLimiter], duty-cycles scan windows
+ * based on the active [PowerProfile] via [BatteryReliabilityPolicy], and honors RF-Silent by
+ * immediately stopping GATT server/clients, advertising, and scanning.
  */
 class BleGattTransport(
     private val context: Context,
@@ -66,12 +79,17 @@ class BleGattTransport(
     private val deviceMap = ConcurrentHashMap<String, BluetoothDevice>()
     private val activeGattClients = ConcurrentHashMap<String, BluetoothGatt>()
 
+    private val scanScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var scanDutyCycleJob: Job? = null
     private var gattServer: BluetoothGattServer? = null
     private var advertiser: BluetoothLeAdvertiser? = null
     private var scanner: BluetoothLeScanner? = null
 
     @Volatile
     private var running = false
+
+    @Volatile
+    private var activeScanRunning = false
 
     private fun hasPerm(perm: String): Boolean =
         ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
@@ -182,18 +200,51 @@ class BleGattTransport(
             }
         }
 
-        // 3. Start BLE scan filtered on AEGIS-0 service UUID
-        runCatching {
-            val sc = btAdapter.bluetoothLeScanner
-            if (sc != null) {
-                val filter = ScanFilter.Builder()
-                    .setServiceUuid(ParcelUuid(SERVICE_MESH_UUID))
-                    .build()
-                val scanSettings = ScanSettings.Builder()
-                    .setScanMode(ScanSettings.SCAN_MODE_LOW_POWER)
-                    .build()
-                sc.startScan(listOf(filter), scanSettings, scanCallback)
-                scanner = sc
+        // 3. Start duty-cycled, rate-limited BLE scan filtered on AEGIS-0 service UUID
+        startDutyCycledBleScan(btAdapter)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startDutyCycledBleScan(btAdapter: BluetoothAdapter) {
+        scanDutyCycleJob?.cancel()
+        scanDutyCycleJob = scanScope.launch {
+            val filter = ScanFilter.Builder()
+                .setServiceUuid(ParcelUuid(SERVICE_MESH_UUID))
+                .build()
+            val prefs = runCatching { AndroidShellPreferences(context.applicationContext) }.getOrNull()
+
+            while (isActive && running) {
+                val profile = prefs?.getPowerProfile() ?: PowerProfile.NORMAL
+                val sosActive = prefs?.getPersistedSosNote() != null
+                val dutyCycle = BatteryReliabilityPolicy.buildBleDutyCycle(profile, sosActive)
+                val admission = BleScanRateLimiter.shared.tryAcquireScanSlot()
+                if (!admission.allowed) {
+                    delay(admission.waitMs.coerceAtLeast(1_000L))
+                    continue
+                }
+
+                val sc = runCatching { btAdapter.bluetoothLeScanner }.getOrNull()
+                if (sc != null && hasPerm(Manifest.permission.BLUETOOTH_SCAN)) {
+                    val scanMode = if (dutyCycle.balancedMode) {
+                        ScanSettings.SCAN_MODE_BALANCED
+                    } else {
+                        ScanSettings.SCAN_MODE_LOW_POWER
+                    }
+                    val scanSettings = ScanSettings.Builder()
+                        .setScanMode(scanMode)
+                        .build()
+                    runCatching {
+                        sc.startScan(listOf(filter), scanSettings, scanCallback)
+                        scanner = sc
+                        activeScanRunning = true
+                    }
+                    delay(dutyCycle.scanWindowMs)
+                    if (activeScanRunning && hasPerm(Manifest.permission.BLUETOOTH_SCAN)) {
+                        runCatching { sc.stopScan(scanCallback) }
+                        activeScanRunning = false
+                    }
+                }
+                delay(dutyCycle.restWindowMs)
             }
         }
     }
@@ -201,11 +252,14 @@ class BleGattTransport(
     @SuppressLint("MissingPermission")
     override fun stop() {
         running = false
+        scanDutyCycleJob?.cancel()
+        scanDutyCycleJob = null
         runCatching {
             if (hasPerm(Manifest.permission.BLUETOOTH_SCAN)) {
                 scanner?.stopScan(scanCallback)
             }
         }
+        activeScanRunning = false
         runCatching {
             if (hasPerm(Manifest.permission.BLUETOOTH_ADVERTISE)) {
                 advertiser?.stopAdvertising(advertiseCallback)

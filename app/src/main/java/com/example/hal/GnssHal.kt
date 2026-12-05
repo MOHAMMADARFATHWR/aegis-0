@@ -91,11 +91,14 @@ class GnssHal(private val context: Context) {
      * Unified location stream: uses [observeFusedLocation] when Play Services is available,
      * falling back to [observeRawGnss] on devices without Play Services.
      */
-    fun observeGnss(powerProfile: PowerProfile = PowerProfile.NORMAL): Flow<HalResult<GnssReading>> {
+    fun observeGnss(
+        powerProfile: PowerProfile = PowerProfile.NORMAL,
+        isSosActive: Boolean = false,
+    ): Flow<HalResult<GnssReading>> {
         return if (isPlayServicesLocationAvailable()) {
-            observeFusedLocation(powerProfile)
+            observeFusedLocation(powerProfile, isSosActive)
         } else {
-            observeRawGnss(powerProfile)
+            observeRawGnss(powerProfile, isSosActive)
         }
     }
 
@@ -106,6 +109,7 @@ class GnssHal(private val context: Context) {
     @SuppressLint("MissingPermission")
     fun observeFusedLocation(
         powerProfile: PowerProfile = PowerProfile.NORMAL,
+        isSosActive: Boolean = false,
     ): Flow<HalResult<GnssReading>> = callbackFlow {
         if (!hasLocationPermission()) {
             trySend(
@@ -177,7 +181,7 @@ class GnssHal(private val context: Context) {
             }.getOrDefault(false)
         }
 
-        val locationRequest = buildLocationRequest(powerProfile)
+        val locationRequest = buildLocationRequest(powerProfile, isSosActive)
         var fallbackListener: LocationListener? = null
 
         val locationCallback = object : LocationCallback() {
@@ -190,7 +194,7 @@ class GnssHal(private val context: Context) {
             if (lm == null || !hasFineLocationPermission()) return
             val gpsEnabled = runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)
             if (!gpsEnabled) return
-            val config = buildLocationRequestConfig(powerProfile)
+            val config = buildLocationRequestConfig(powerProfile, isSosActive)
             val listener = LocationListener { loc -> publishLocation(loc) }
             fallbackListener = listener
             runCatching {
@@ -245,6 +249,7 @@ class GnssHal(private val context: Context) {
     @SuppressLint("MissingPermission")
     fun observeRawGnss(
         powerProfile: PowerProfile = PowerProfile.NORMAL,
+        isSosActive: Boolean = false,
     ): Flow<HalResult<GnssReading>> = callbackFlow {
         if (!hasFineLocationPermission()) {
             trySend(
@@ -305,7 +310,7 @@ class GnssHal(private val context: Context) {
             trySend(HalResult.Ok(reading))
         }
 
-        val config = buildLocationRequestConfig(powerProfile)
+        val config = buildLocationRequestConfig(powerProfile, isSosActive)
 
         runCatching {
             lm.registerGnssStatusCallback(statusCallback, Handler(Looper.getMainLooper()))
@@ -332,31 +337,24 @@ class GnssHal(private val context: Context) {
     }
 
     companion object {
-        fun buildLocationRequestConfig(powerProfile: PowerProfile): GnssLocationRequestConfig {
-            return when (powerProfile) {
-                PowerProfile.NORMAL -> GnssLocationRequestConfig(
-                    priority = Priority.PRIORITY_HIGH_ACCURACY,
-                    intervalMs = 1_000L,
-                    minUpdateIntervalMs = 500L,
-                    minUpdateDistanceMeters = 1f,
-                )
-                PowerProfile.CONSERVE -> GnssLocationRequestConfig(
-                    priority = Priority.PRIORITY_BALANCED_POWER_ACCURACY,
-                    intervalMs = 5_000L,
-                    minUpdateIntervalMs = 2_500L,
-                    minUpdateDistanceMeters = 2f,
-                )
-                PowerProfile.SURVIVAL -> GnssLocationRequestConfig(
-                    priority = Priority.PRIORITY_LOW_POWER,
-                    intervalMs = 30_000L,
-                    minUpdateIntervalMs = 15_000L,
-                    minUpdateDistanceMeters = 5f,
-                )
-            }
+        fun buildLocationRequestConfig(
+            powerProfile: PowerProfile,
+            isSosActive: Boolean = false,
+            isStationary: Boolean = false,
+        ): GnssLocationRequestConfig {
+            return BatteryReliabilityPolicy.buildAdaptiveGnssConfig(
+                powerProfile = powerProfile,
+                isSosActive = isSosActive,
+                isStationary = isStationary,
+            )
         }
 
-        fun buildLocationRequest(powerProfile: PowerProfile): LocationRequest {
-            val cfg = buildLocationRequestConfig(powerProfile)
+        fun buildLocationRequest(
+            powerProfile: PowerProfile,
+            isSosActive: Boolean = false,
+            isStationary: Boolean = false,
+        ): LocationRequest {
+            val cfg = buildLocationRequestConfig(powerProfile, isSosActive, isStationary)
             return LocationRequest.Builder(cfg.priority, cfg.intervalMs)
                 .setMinUpdateIntervalMillis(cfg.minUpdateIntervalMs)
                 .setMinUpdateDistanceMeters(cfg.minUpdateDistanceMeters)

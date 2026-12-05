@@ -50,6 +50,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.state.AegisDestination
+import com.example.ui.state.AppOperatingMode
 import com.example.ui.theme.AegisMotion
 import com.example.ui.theme.AegisShapes
 import com.example.ui.theme.AegisTheme
@@ -63,6 +64,7 @@ fun FloatingNavDock(
     visible: Boolean,
     isSosArmed: Boolean,
     onNavigate: (AegisDestination) -> Unit,
+    operatingMode: AppOperatingMode = AppOperatingMode.FIELD,
     modifier: Modifier = Modifier,
 ) {
     val colors = AegisTheme.colors
@@ -179,14 +181,15 @@ fun FloatingNavDock(
                                 .clip(AegisShapes.Capsule)
                                 .background(if (selected) activeAccent else Color.Transparent),
                         )
+                        val tabLabel = dest.labelForModeAndLanguage(operatingMode, AegisTheme.language)
                         Icon(
                             imageVector = icon,
-                            contentDescription = dest.label,
+                            contentDescription = tabLabel,
                             tint = fg,
                             modifier = Modifier.size(21.dp),
                         )
                         Text(
-                            text = dest.label,
+                            text = tabLabel,
                             style = type.log.copy(
                                 fontSize = 11.sp,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
@@ -210,6 +213,7 @@ fun TacticalNavRail(
     currentDestination: AegisDestination,
     isSosArmed: Boolean,
     onNavigate: (AegisDestination) -> Unit,
+    operatingMode: AppOperatingMode = AppOperatingMode.FIELD,
     modifier: Modifier = Modifier,
 ) {
     val colors = AegisTheme.colors
@@ -232,6 +236,7 @@ fun TacticalNavRail(
             val isSosTab = dest == AegisDestination.MESH && isSosArmed
             val accent = if (isSosTab) colors.error else colors.primary
             val shape = if (selected) AegisShapes.MorphedActive else AegisShapes.Pill
+            val tabLabel = dest.labelForModeAndLanguage(operatingMode, AegisTheme.language)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -250,12 +255,12 @@ fun TacticalNavRail(
             ) {
                 Icon(
                     imageVector = destinationIcon(dest, selected),
-                    contentDescription = dest.label,
+                    contentDescription = tabLabel,
                     tint = if (selected || isSosTab) accent else colors.textSecondary,
                     modifier = Modifier.size(22.dp),
                 )
                 Text(
-                    text = dest.label,
+                    text = tabLabel,
                     style = type.log.copy(fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium),
                     color = if (selected || isSosTab) accent else colors.textSecondary,
                     maxLines = 1,

@@ -206,7 +206,12 @@ class MeshForegroundService : Service() {
                             }
                         }
                     }
-                    delay(2_000L)
+                    val activeProfile = runCatching { prefs.getPowerProfile() }.getOrNull()
+                        ?: com.example.ui.state.PowerProfile.NORMAL
+                    val tickDelayMs = com.example.hal.BatteryReliabilityPolicy
+                        .buildBleDutyCycle(activeProfile, sosBroadcastActive)
+                        .relayTickIntervalMs
+                    delay(tickDelayMs)
                 }
             }
         }
@@ -275,6 +280,14 @@ class MeshForegroundService : Service() {
     private fun updateNotification(rfSilent: Boolean, peerCount: Int) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         runCatching { nm.notify(NOTIFICATION_ID, buildNotification(rfSilent, peerCount)) }
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        sosBroadcastActive = false
+        runCatching { nearbyBeaconManager?.stopPublishing() }
+        stopMeshTransport()
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        stopSelf(startId)
     }
 
     override fun onDestroy() {

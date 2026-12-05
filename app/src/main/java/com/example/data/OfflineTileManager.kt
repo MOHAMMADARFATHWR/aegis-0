@@ -23,6 +23,7 @@ import org.maplibre.android.offline.OfflineRegion
 import org.maplibre.android.offline.OfflineRegionError
 import org.maplibre.android.offline.OfflineRegionStatus
 import org.maplibre.android.offline.OfflineTilePyramidRegionDefinition
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.PI
@@ -58,6 +59,22 @@ data class OfflineAreaRequest(
     val radiusKm: Double = 10.0,
     val minZoom: Double = 10.0,
     val maxZoom: Double = 15.0,
+    val catalogId: String? = null,
+    val countryIso: String? = null,
+    val packVersion: Int = OfflineRegionCatalog.CURRENT_PACK_VERSION,
+)
+
+data class RegionIntegrityReport(
+    val regionId: Long,
+    val regionName: String,
+    val isHealthy: Boolean,
+    val boundsValid: Boolean,
+    val zoomRangeValid: Boolean,
+    val resourcesComplete: Boolean,
+    val payloadNonEmpty: Boolean,
+    val manifestSha256Short: String,
+    val summaryMessage: String,
+    val verifiedAtMs: Long = System.currentTimeMillis(),
 )
 
 data class OfflineRegionSummary(
@@ -78,6 +95,12 @@ data class OfflineRegionSummary(
     val status: OfflineCacheStatus = OfflineCacheStatus.IDLE,
     val errorMessage: String? = null,
     val createdAtMs: Long = System.currentTimeMillis(),
+    val catalogId: String? = null,
+    val countryIso: String? = null,
+    val packVersion: Int = OfflineRegionCatalog.CURRENT_PACK_VERSION,
+    val integrityVerified: Boolean = false,
+    val integrityDigest: String? = null,
+    val lastVerifiedAtMs: Long = 0L,
 ) {
     val progress: Float
         get() = when {
@@ -88,6 +111,12 @@ data class OfflineRegionSummary(
 
     val isUsableOffline: Boolean
         get() = status == OfflineCacheStatus.COMPLETE || completedResources > 0L
+
+    val updateAvailable: Boolean
+        get() = status == OfflineCacheStatus.COMPLETE && (
+            packVersion < OfflineRegionCatalog.CURRENT_PACK_VERSION ||
+                (createdAtMs > 0L && (System.currentTimeMillis() - createdAtMs) > OfflineTileEstimator.PACK_STALE_THRESHOLD_MS)
+            )
 }
 
 data class DecodedRegionMeta(
@@ -96,12 +125,16 @@ data class DecodedRegionMeta(
     val centerLon: Double,
     val radiusKm: Double,
     val createdAtMs: Long,
+    val catalogId: String? = null,
+    val countryIso: String? = null,
+    val packVersion: Int = OfflineRegionCatalog.CURRENT_PACK_VERSION,
 )
 
 object OfflineTileEstimator {
     private const val MAX_MERCATOR_LAT = 85.05112878
     private const val AVG_TILE_BYTES = 22_000L
     const val MAX_ESTIMATED_TILES = 6_000L
+    const val PACK_STALE_THRESHOLD_MS = 30L * 24L * 60L * 60L * 1000L // 30 days
 
     fun computeBounds(centerLat: Double, centerLon: Double, radiusKm: Double): LatLonBounds {
         val clampedRadiusM = (radiusKm.coerceIn(1.0, 100.0)) * 1000.0
@@ -154,6 +187,9 @@ object OfflineTileEstimator {
             put("centerLon", request.centerLon)
             put("radiusKm", request.radiusKm)
             put("createdAtMs", createdAtMs)
+            request.catalogId?.takeIf { it.isNotBlank() }?.let { put("catalogId", it) }
+            request.countryIso?.takeIf { it.isNotBlank() }?.let { put("countryIso", it) }
+            put("packVersion", request.packVersion)
         }
         return json.toString().toByteArray(Charsets.UTF_8)
     }
@@ -169,6 +205,73 @@ object OfflineTileEstimator {
             centerLon = parsed?.optDouble("centerLon", fallbackLon)?.takeIf { !it.isNaN() } ?: fallbackLon,
             radiusKm = parsed?.optDouble("radiusKm", 10.0)?.takeIf { !it.isNaN() } ?: 10.0,
             createdAtMs = parsed?.optLong("createdAtMs", 0L) ?: 0L,
+            catalogId = parsed?.optString("catalogId")?.takeIf { it.isNotBlank() },
+            countryIso = parsed?.optString("countryIso")?.takeIf { it.isNotBlank() },
+            packVersion = parsed?.optInt("packVersion", OfflineRegionCatalog.CURRENT_PACK_VERSION)
+                ?.takeIf { it > 0 } ?: OfflineRegionCatalog.CURRENT_PACK_VERSION,
+        )
+    }
+
+    fun verifyIntegrity(summary: OfflineRegionSummary): RegionIntegrityReport {
+        val boundsValid = summary.boundsNorth in -MAX_MERCATOR_LAT..MAX_MERCATOR_LAT &&
+            summary.boundsSouth in -MAX_MERCATOR_LAT..MAX_MERCATOR_LAT &&
+            summary.boundsNorth >= summary.boundsSouth &&
+            summary.boundsEast in -180.0..180.0 &&
+            summary.boundsWest in -180.0..180.0 &&
+            summary.radiusKm in 1.0..100.0
+        val zoomRangeValid = summary.minZoom in 0.0..19.0 &&
+            summary.maxZoom in summary.minZoom..19.0
+        val resourcesComplete = summary.status == OfflineCacheStatus.COMPLETE &&
+            summary.requiredResources > 0L &&
+            summary.completedResources >= summary.requiredResources
+        val payloadNonEmpty = summary.completedBytes > 0L && summary.completedResources > 0L
+
+        val canonicalManifest = String.format(
+            Locale.US,
+            "%s|%s|%d|%.4f,%.4f,%.4f,%.4f|%.1f-%.1f|%d/%d|%d",
+            summary.name,
+            summary.catalogId.orEmpty(),
+            summary.packVersion,
+            summary.boundsNorth,
+            summary.boundsSouth,
+            summary.boundsEast,
+            summary.boundsWest,
+            summary.minZoom,
+            summary.maxZoom,
+            summary.completedResources,
+            summary.requiredResources,
+            summary.completedBytes,
+        )
+        val digestBytes = MessageDigest.getInstance("SHA-256")
+            .digest(canonicalManifest.toByteArray(Charsets.UTF_8))
+        val shortHex = digestBytes.take(4).joinToString("") { "%02X".format(Locale.US, it) }
+
+        val isHealthy = boundsValid && zoomRangeValid && payloadNonEmpty &&
+            (resourcesComplete || summary.completedResources > 0L)
+
+        val message = when {
+            isHealthy && resourcesComplete ->
+                "Pack verified: ${summary.name} (${summary.completedResources}/${summary.requiredResources} resources • SHA-256 $shortHex)"
+            isHealthy ->
+                "Partial pack verified: ${summary.name} (${summary.completedResources}/${summary.requiredResources} resources • SHA-256 $shortHex)"
+            !payloadNonEmpty ->
+                "Integrity failed for ${summary.name}: zero cached tile bytes on disk."
+            !boundsValid || !zoomRangeValid ->
+                "Integrity failed for ${summary.name}: corrupted bounding box or zoom pyramid."
+            else ->
+                "Integrity warning for ${summary.name}: incomplete tile manifest ($shortHex)."
+        }
+
+        return RegionIntegrityReport(
+            regionId = summary.regionId,
+            regionName = summary.name,
+            isHealthy = isHealthy,
+            boundsValid = boundsValid,
+            zoomRangeValid = zoomRangeValid,
+            resourcesComplete = resourcesComplete,
+            payloadNonEmpty = payloadNonEmpty,
+            manifestSha256Short = shortHex,
+            summaryMessage = message,
         )
     }
 
@@ -438,6 +541,68 @@ class OfflineTileManager private constructor(context: Context) {
         }
     }
 
+    fun verifyRegionIntegrity(regionId: Long): RegionIntegrityReport? {
+        val current = _regionsFlow.value.firstOrNull { it.regionId == regionId } ?: return null
+        val report = OfflineTileEstimator.verifyIntegrity(current)
+        _regionsFlow.update { list ->
+            list.map { item ->
+                if (item.regionId == regionId) {
+                    item.copy(
+                        integrityVerified = report.isHealthy,
+                        integrityDigest = report.manifestSha256Short,
+                        lastVerifiedAtMs = report.verifiedAtMs,
+                    )
+                } else {
+                    item
+                }
+            }
+        }
+        _lastNoticeFlow.value = report.summaryMessage
+        return report
+    }
+
+    fun updateRegion(
+        regionId: Long,
+        onStarted: ((Long) -> Unit)? = null,
+        onFailed: ((String) -> Unit)? = null,
+    ) {
+        if (!isNetworkConnected()) {
+            val msg = "Connect to Wi-Fi or cellular to update offline region pack."
+            _lastNoticeFlow.value = msg
+            onFailed?.invoke(msg)
+            return
+        }
+        val existing = _regionsFlow.value.firstOrNull { it.regionId == regionId }
+        if (existing == null) {
+            val msg = "Region not found for update."
+            _lastNoticeFlow.value = msg
+            onFailed?.invoke(msg)
+            return
+        }
+        val catalogPack = OfflineRegionCatalog.byId(existing.catalogId)
+        val refreshedRequest = catalogPack?.toAreaRequest() ?: OfflineAreaRequest(
+            name = existing.name,
+            centerLat = existing.centerLat,
+            centerLon = existing.centerLon,
+            radiusKm = existing.radiusKm,
+            minZoom = existing.minZoom,
+            maxZoom = existing.maxZoom,
+            catalogId = existing.catalogId,
+            countryIso = existing.countryIso,
+            packVersion = OfflineRegionCatalog.CURRENT_PACK_VERSION,
+        )
+        deleteRegion(regionId) {
+            startDownloadRegion(
+                request = refreshedRequest,
+                onStarted = { newId ->
+                    _lastNoticeFlow.value = "Updating ${refreshedRequest.name} to pack v${OfflineRegionCatalog.CURRENT_PACK_VERSION}..."
+                    onStarted?.invoke(newId)
+                },
+                onFailed = onFailed,
+            )
+        }
+    }
+
     private fun attachObserver(region: OfflineRegion) {
         region.setObserver(
             object : OfflineRegion.OfflineRegionObserver {
@@ -507,7 +672,7 @@ class OfflineTileManager private constructor(context: Context) {
                 status.completedResourceCount > 0L -> OfflineCacheStatus.PAUSED
                 else -> OfflineCacheStatus.IDLE
             }
-            val nextItem = OfflineRegionSummary(
+            val rawItem = OfflineRegionSummary(
                 regionId = region.id,
                 name = meta.name,
                 centerLat = meta.centerLat,
@@ -525,7 +690,23 @@ class OfflineTileManager private constructor(context: Context) {
                 status = resolvedStatus,
                 errorMessage = errorMessage,
                 createdAtMs = meta.createdAtMs.takeIf { it > 0L } ?: existing?.createdAtMs ?: System.currentTimeMillis(),
+                catalogId = meta.catalogId ?: existing?.catalogId,
+                countryIso = meta.countryIso ?: existing?.countryIso,
+                packVersion = meta.packVersion,
+                integrityVerified = existing?.integrityVerified ?: false,
+                integrityDigest = existing?.integrityDigest,
+                lastVerifiedAtMs = existing?.lastVerifiedAtMs ?: 0L,
             )
+            val nextItem = if (rawItem.status == OfflineCacheStatus.COMPLETE && rawItem.completedBytes > 0L && !rawItem.integrityVerified) {
+                val autoReport = OfflineTileEstimator.verifyIntegrity(rawItem)
+                rawItem.copy(
+                    integrityVerified = autoReport.isHealthy,
+                    integrityDigest = autoReport.manifestSha256Short,
+                    lastVerifiedAtMs = autoReport.verifiedAtMs,
+                )
+            } else {
+                rawItem
+            }
             val others = current.filterNot { it.regionId == region.id }
             (listOf(nextItem) + others).sortedByDescending { it.createdAtMs }
         }

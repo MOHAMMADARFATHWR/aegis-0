@@ -2,6 +2,7 @@ package com.example.ui.theme
 
 import android.app.Activity
 import android.content.Context
+import android.content.res.Configuration
 import android.provider.Settings
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -9,14 +10,23 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.view.WindowCompat
+import com.example.i18n.AegisLanguage
+import com.example.i18n.AegisLocalizedStrings
+import com.example.i18n.AegisStringCatalog
 
 val LocalAegisColors = staticCompositionLocalOf { TacticalDarkExtendedColors }
 val LocalAegisTypography = staticCompositionLocalOf { DefaultAegisTypography }
 val LocalReducedMotion = staticCompositionLocalOf { false }
+val LocalAegisLanguage = staticCompositionLocalOf { AegisLanguage.EN }
+val LocalAegisStrings = staticCompositionLocalOf { AegisStringCatalog.forLanguage(AegisLanguage.EN) }
 
 val TacticalDarkColorScheme: ColorScheme = darkColorScheme(
     primary = TacticalDarkPalette.Primary,
@@ -91,6 +101,12 @@ object AegisTheme {
 
     val reducedMotion: Boolean
         @Composable get() = LocalReducedMotion.current
+
+    val language: AegisLanguage
+        @Composable get() = LocalAegisLanguage.current
+
+    val strings: AegisLocalizedStrings
+        @Composable get() = LocalAegisStrings.current
 }
 
 fun isSystemAnimatorDisabled(context: Context): Boolean {
@@ -103,14 +119,36 @@ fun isSystemAnimatorDisabled(context: Context): Boolean {
     }.getOrDefault(false)
 }
 
+@Suppress("DEPRECATION")
+fun Context.applyAegisLanguageConfiguration(language: AegisLanguage): Configuration {
+    val locale = language.toLocale()
+    val config = Configuration(resources.configuration).apply {
+        setLocale(locale)
+        setLayoutDirection(locale)
+    }
+    runCatching {
+        resources.updateConfiguration(config, resources.displayMetrics)
+    }
+    return config
+}
+
 @Composable
 fun AegisTheme(
     nightRedMode: Boolean = false,
+    appLanguage: AegisLanguage = AegisLanguage.EN,
     reducedMotion: Boolean = isSystemAnimatorDisabled(LocalContext.current),
     content: @Composable () -> Unit,
 ) {
     val colorScheme = if (nightRedMode) NightRedColorScheme else TacticalDarkColorScheme
     val extendedColors = if (nightRedMode) NightRedExtendedColors else TacticalDarkExtendedColors
+    val baseContext = LocalContext.current
+    val localizedConfig = remember(baseContext, appLanguage) {
+        baseContext.applyAegisLanguageConfiguration(appLanguage)
+    }
+    val layoutDirection = if (appLanguage.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+    val localizedStrings = remember(appLanguage) {
+        AegisStringCatalog.forLanguage(appLanguage)
+    }
 
     val view = LocalView.current
     if (!view.isInEditMode) {
@@ -126,6 +164,10 @@ fun AegisTheme(
     }
 
     CompositionLocalProvider(
+        LocalConfiguration provides localizedConfig,
+        LocalLayoutDirection provides layoutDirection,
+        LocalAegisLanguage provides appLanguage,
+        LocalAegisStrings provides localizedStrings,
         LocalAegisColors provides extendedColors,
         LocalAegisTypography provides DefaultAegisTypography,
         LocalReducedMotion provides reducedMotion,

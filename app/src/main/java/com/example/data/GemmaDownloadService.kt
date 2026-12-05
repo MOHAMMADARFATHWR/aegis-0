@@ -311,6 +311,13 @@ class GemmaDownloadService : Service() {
     private fun formatBytes(bytes: Long): String = String.format(Locale.US, "%.2f GB", bytes / 1_073_741_824.0)
     private fun prefs() = getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
 
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        activeConnection?.disconnect()
+        downloadJob?.cancel()
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        stopSelf(startId)
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onDestroy() { scope.cancel(); super.onDestroy() }
 

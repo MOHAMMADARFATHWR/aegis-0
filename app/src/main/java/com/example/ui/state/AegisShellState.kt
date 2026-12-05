@@ -4,12 +4,51 @@ import com.example.agent.DeviceTier
 import com.example.agent.InferenceBackend
 import com.example.agent.LlmEngineState
 import com.example.data.ModelDownloadStatus
+import com.example.i18n.AegisLanguage
+import com.example.i18n.AegisStringCatalog
 
-enum class AegisDestination(val label: String) {
-    COMMAND("Command"),
-    NAV("Nav"),
-    MESH("Mesh"),
-    INTEL("Intel"),
+enum class AppOperatingMode(
+    val title: String,
+    val badgeLabel: String,
+    val subtitle: String,
+) {
+    EVERYDAY(
+        title = "Everyday Mode",
+        badgeLabel = "EVERYDAY",
+        subtitle = "Simple offline navigation, trip safety, check-ins, SOS & assistant",
+    ),
+    FIELD(
+        title = "Field Mode",
+        badgeLabel = "FIELD",
+        subtitle = "Full tactical HUD, true-north compass, DTN mesh, RF OSINT & field tools",
+    ),
+}
+
+enum class AegisDestination(
+    val label: String,
+    val everydayLabel: String,
+) {
+    COMMAND(label = "Command", everydayLabel = "Assistant"),
+    NAV(label = "Nav", everydayLabel = "Maps"),
+    MESH(label = "Mesh", everydayLabel = "SOS & Circle"),
+    INTEL(label = "Intel", everydayLabel = "Guides & Safety"),
+    ;
+
+    fun labelForMode(mode: AppOperatingMode): String =
+        if (mode == AppOperatingMode.EVERYDAY) everydayLabel else label
+
+    fun labelForModeAndLanguage(
+        mode: AppOperatingMode,
+        language: AegisLanguage,
+    ): String {
+        val s = AegisStringCatalog.forLanguage(language)
+        return when (this) {
+            COMMAND -> if (mode == AppOperatingMode.EVERYDAY) s.navCommandEveryday else s.navCommandField
+            NAV -> if (mode == AppOperatingMode.EVERYDAY) s.navMapEveryday else s.navMapField
+            MESH -> if (mode == AppOperatingMode.EVERYDAY) s.navMeshEveryday else s.navMeshField
+            INTEL -> if (mode == AppOperatingMode.EVERYDAY) s.navIntelEveryday else s.navIntelField
+        }
+    }
 }
 
 enum class PowerProfile(
@@ -160,7 +199,14 @@ data class AegisShellState(
     val estimatedDrainPctPerHour: Float? = null,
     val powerProfile: PowerProfile = PowerProfile.NORMAL,
     val deviceTier: DeviceTier = DeviceTier.TIER_B_6GB,
+    val totalRamMb: Long = 0L,
     val availableRamMb: Long = 0L,
+    val thermalStatus: Int = 0,
+    val thermalLabel: String = "Nominal",
+    val isAiUserEnabled: Boolean = true,
+    val preferredBackendOverride: InferenceBackend? = null,
+    val selectedModelId: String? = null,
+    val modelCompatibilitySummary: String? = null,
     val llmState: LlmEngineState = LlmEngineState.Unloaded,
     val modelBannerMessage: String? = null,
     val modelDownloadStatus: ModelDownloadStatus = ModelDownloadStatus(),
@@ -189,4 +235,11 @@ data class AegisShellState(
     val pinUnlockError: String? = null,
     val useImperialUnits: Boolean = false,
     val showSettingsSheet: Boolean = false,
+    val appOperatingMode: AppOperatingMode = AppOperatingMode.FIELD,
+    val hasCompletedModeOnboarding: Boolean = true,
+    val appLanguage: AegisLanguage = AegisLanguage.EN,
+    val isSystemBatterySaver: Boolean = false,
+    val gpsSamplingSummary: String = "High Accuracy • 1s interval • 1m displacement",
+    val bleDutyCycleSummary: String = "Normal: 12s scan / 18s rest • 2s DTN relay (<=4 scans/30s)",
+    val deviceCompatibilitySummary: String? = null,
 )

@@ -22,12 +22,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Straighten
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -60,7 +62,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.hal.CoordinateFormat
+import com.example.i18n.AegisLanguage
+import com.example.i18n.AegisLocaleFormatter
 import com.example.ui.state.AegisShellState
+import com.example.ui.state.AppOperatingMode
 import com.example.ui.state.PowerProfile
 import com.example.ui.theme.AegisShapes
 import com.example.ui.theme.AegisTheme
@@ -80,14 +85,20 @@ fun FieldSettingsSheet(
     onConfigurePins: (normalPin: String, duressPin: String?) -> Unit,
     onClearPins: () -> Unit,
     onExecutePanicWipe: (wipeAssets: Boolean) -> Unit,
+    onSelectOperatingMode: (AppOperatingMode) -> Unit = {},
+    onReopenModeSelector: () -> Unit = {},
+    onSelectLanguage: (AegisLanguage) -> Unit = {},
+    onToggleAiEnabled: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     BackHandler(onBack = onBack)
 
     val colors = AegisTheme.colors
     val type = AegisTheme.typography
+    val localizedStrings = AegisTheme.strings
     var showPinDialog by remember { mutableStateOf(false) }
     var showPanicDialog by remember { mutableStateOf(false) }
+    var showLanguageDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -136,9 +147,94 @@ fun FieldSettingsSheet(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // 1. Units & Coordinates
+            // 0. Operating Mode (Everyday vs Field Mode)
             item {
-                SettingsSectionCard(title = "UNITS & NAVIGATION") {
+                SettingsSectionCard(title = "OPERATING PROFILE") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        AppOperatingMode.entries.forEach { mode ->
+                            val selected = state.appOperatingMode == mode
+                            val shape = if (selected) AegisShapes.MorphedActive else AegisShapes.Pill
+                            val accent = if (mode == AppOperatingMode.EVERYDAY) colors.secondary else colors.primary
+                            val modeIcon = if (mode == AppOperatingMode.EVERYDAY) Icons.Filled.Explore else Icons.Filled.Terminal
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 64.dp)
+                                    .clip(shape)
+                                    .background(if (selected) accent.copy(alpha = 0.16f) else colors.surfaceContainerHigh)
+                                    .border(
+                                        AegisShapes.BorderWidth,
+                                        if (selected) accent else colors.outlineSubtle,
+                                        shape,
+                                    )
+                                    .clickable { onSelectOperatingMode(mode) }
+                                    .padding(horizontal = 10.dp, vertical = 10.dp)
+                                    .testTag("settings_mode_${mode.name.lowercase()}"),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = modeIcon,
+                                        contentDescription = null,
+                                        tint = if (selected) accent else colors.textSecondary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = mode.title,
+                                        style = type.body.copy(fontWeight = FontWeight.Bold),
+                                        color = if (selected) accent else colors.textPrimary,
+                                    )
+                                }
+                                Text(
+                                    text = mode.subtitle,
+                                    style = type.log.copy(fontSize = 10.sp),
+                                    color = colors.textSecondary,
+                                )
+                            }
+                        }
+                    }
+                    SettingsActionRow(
+                        icon = Icons.Filled.Explore,
+                        title = "Review Mode Guide",
+                        subtitle = "Compare Everyday Mode and Field Mode capabilities",
+                        actionLabel = "Compare",
+                        testTag = "settings_reopen_mode_guide",
+                        onClick = {
+                            onBack()
+                            onReopenModeSelector()
+                        },
+                    )
+                }
+            }
+
+            // 1. Units, Coordinates & Multilingual Support
+            item {
+                val sampleDist = AegisLocaleFormatter.formatDistanceMeters(
+                    meters = 1420.0,
+                    imperial = state.useImperialUnits,
+                    language = state.appLanguage,
+                )
+                val samplePressure = AegisLocaleFormatter.formatPressureHpa(
+                    hpa = 1013.2f,
+                    imperial = state.useImperialUnits,
+                    language = state.appLanguage,
+                )
+                val dirBadge = if (state.appLanguage.isRtl) "RTL" else "LTR"
+                SettingsSectionCard(title = "UNITS, NAVIGATION & LOCALIZATION") {
+                    SettingsActionRow(
+                        icon = Icons.Filled.Language,
+                        title = localizedStrings.languageSettingTitle,
+                        subtitle = "${state.appLanguage.nativeName} (${state.appLanguage.englishName}) • $dirBadge • Sample: $sampleDist / $samplePressure",
+                        actionLabel = "${state.appLanguage.code.uppercase(Locale.US)} • $dirBadge",
+                        testTag = "settings_language_selector_row",
+                        onClick = { showLanguageDialog = true },
+                    )
                     SettingsToggleRow(
                         icon = Icons.Filled.Straighten,
                         title = "Measurement Units",
@@ -155,14 +251,6 @@ fun FieldSettingsSheet(
                         actionLabel = coordinateFormat.shortLabel,
                         testTag = "settings_coord_format_row",
                         onClick = onCycleCoordinateFormat,
-                    )
-                    SettingsActionRow(
-                        icon = Icons.Filled.Language,
-                        title = "System Locale",
-                        subtitle = "App strings follow Android per-app language (${Locale.getDefault().displayLanguage})",
-                        actionLabel = Locale.getDefault().language.uppercase(Locale.US),
-                        testTag = "settings_locale_info",
-                        onClick = {},
                     )
                 }
             }
@@ -224,9 +312,22 @@ fun FieldSettingsSheet(
                 }
             }
 
-            // 3. Offline Assets
+            // 3. Offline Assets & Adaptive AI
             item {
-                SettingsSectionCard(title = "OFFLINE PACKS & MODELS") {
+                SettingsSectionCard(title = "OFFLINE PACKS & ADAPTIVE AI") {
+                    SettingsToggleRow(
+                        icon = Icons.Filled.Terminal,
+                        title = "On-Device AI Assistant (Gemma 4)",
+                        subtitle = if (state.isAiUserEnabled) {
+                            "Enabled • Adaptive model selection (${state.thermalLabel} thermal)"
+                        } else {
+                            "Disabled • 0 MB AI RAM; offline maps, SOS, mesh & FTS5 manuals active"
+                        },
+                        checked = state.isAiUserEnabled,
+                        trailingBadge = if (state.isAiUserEnabled) "ON" else "OFF",
+                        testTag = "settings_ai_enable_toggle",
+                        onToggle = { onToggleAiEnabled(!state.isAiUserEnabled) },
+                    )
                     SettingsActionRow(
                         icon = Icons.Filled.VerifiedUser,
                         title = "Offline Provisioning Checklist",
@@ -281,6 +382,17 @@ fun FieldSettingsSheet(
         }
     }
 
+    if (showLanguageDialog) {
+        SettingsLanguageDialog(
+            currentLanguage = state.appLanguage,
+            onDismiss = { showLanguageDialog = false },
+            onSelectLanguage = { selected ->
+                onSelectLanguage(selected)
+                showLanguageDialog = false
+            },
+        )
+    }
+
     if (showPinDialog) {
         SettingsPinDialog(
             hasPin = state.hasLockPinConfigured,
@@ -305,6 +417,85 @@ fun FieldSettingsSheet(
             },
         )
     }
+}
+
+@Composable
+private fun SettingsLanguageDialog(
+    currentLanguage: AegisLanguage,
+    onDismiss: () -> Unit,
+    onSelectLanguage: (AegisLanguage) -> Unit,
+) {
+    val colors = AegisTheme.colors
+    val type = AegisTheme.typography
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surfaceContainerLow,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Select App Language", style = type.heading, color = colors.textPrimary)
+                Text(
+                    "Emergency triage instructions remain locked to verified canonical text unless explicitly human-reviewed.",
+                    style = type.log,
+                    color = colors.warning,
+                )
+            }
+        },
+        text = {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_language_dialog_list"),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                items(AegisLanguage.entries.size) { index ->
+                    val lang = AegisLanguage.entries[index]
+                    val selected = lang == currentLanguage
+                    val shape = if (selected) AegisShapes.MorphedActive else AegisShapes.Pill
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .clip(shape)
+                            .background(if (selected) colors.primaryTint else colors.surfaceContainerHigh)
+                            .border(
+                                AegisShapes.BorderWidth,
+                                if (selected) colors.primary else colors.outlineSubtle,
+                                shape,
+                            )
+                            .clickable { onSelectLanguage(lang) }
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .testTag("settings_language_option_${lang.code}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(
+                                text = lang.nativeName,
+                                style = type.body.copy(fontWeight = FontWeight.Bold),
+                                color = if (selected) colors.primary else colors.textPrimary,
+                            )
+                            Text(
+                                text = "${lang.englishName} (${lang.code.uppercase(Locale.US)})",
+                                style = type.log,
+                                color = colors.textSecondary,
+                            )
+                        }
+                        Text(
+                            text = if (lang.isRtl) "RTL" else "LTR",
+                            style = type.log.copy(fontWeight = FontWeight.Bold),
+                            color = if (lang.isRtl) colors.secondary else colors.textSecondary,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = colors.primary)
+            }
+        },
+    )
 }
 
 @Composable

@@ -32,6 +32,9 @@ class SosNearbyBeaconReceiver : BroadcastReceiver() {
 
         receiverScope.launch {
             try {
+                if (!NearbySosBeaconManager.hasConfiguredNearbyMessagesApiKey(appCtx)) {
+                    return@launch
+                }
                 val options = MessagesOptions.Builder()
                     .setPermissions(NearbyPermissions.BLE)
                     .build()

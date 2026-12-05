@@ -36,6 +36,7 @@ enum class DeviceTier(
 }
 
 enum class LlmFailureReason {
+    USER_DISABLED,
     MODEL_MISSING,
     MODEL_CORRUPT_OR_SIZE_MISMATCH,
     INSUFFICIENT_RAM,

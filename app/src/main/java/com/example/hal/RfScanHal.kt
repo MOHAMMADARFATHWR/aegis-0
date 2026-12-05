@@ -63,6 +63,11 @@ class RfScanHal(private val context: Context) {
             return HalResult.Unavailable("Bluetooth adapter disabled or BLE scanner unavailable.")
         }
 
+        val admission = BleScanRateLimiter.shared.tryAcquireScanSlot()
+        if (!admission.allowed) {
+            return HalResult.Unavailable(admission.reason)
+        }
+
         val collected = ConcurrentHashMap<String, RawRfSample>()
         val callback = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {

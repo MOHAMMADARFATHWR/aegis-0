@@ -42,6 +42,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -82,9 +83,13 @@ fun ProvisioningChecklistSheet(
     downloadStatus: ModelDownloadStatus = ModelDownloadStatus(),
     recommendedModel: GemmaModelSpec? = null,
     aiAvailable: Boolean = true,
+    isAiUserEnabled: Boolean = true,
+    thermalLabel: String = "Nominal",
+    compatibilitySummary: String? = null,
     availableModelStorageBytes: Long = 0L,
     onStartModelDownload: (String, Boolean) -> Unit = { _, _ -> },
     onPauseModelDownload: () -> Unit = {},
+    onToggleAiEnabled: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     BackHandler(onBack = onBack)
@@ -113,13 +118,17 @@ fun ProvisioningChecklistSheet(
     }
 
     if (showDownloadApproval && recommendedModel != null) {
-        val options = if (recommendedModel.id == GemmaModelCatalog.E4B.id) listOf(GemmaModelCatalog.E4B, GemmaModelCatalog.E2B) else listOf(GemmaModelCatalog.E2B)
+        val options = if (recommendedModel.id == GemmaModelCatalog.E4B.id) {
+            listOf(GemmaModelCatalog.E4B, GemmaModelCatalog.E2B)
+        } else {
+            listOf(GemmaModelCatalog.E2B)
+        }
         AlertDialog(
             onDismissRequest = { showDownloadApproval = false },
             title = { Text("Download on-device AI") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("This is a one-time download. Once verified, Gemma runs locally and works without internet.", style = type.body, color = colors.textSecondary)
+                    Text("This is a one-time resumable download. Once SHA-256 verified, Gemma runs 100% locally without internet.", style = type.body, color = colors.textSecondary)
                     options.forEach { model ->
                         Row(
                             modifier = Modifier.fillMaxWidth().clip(AegisShapes.BentoTile)
@@ -130,7 +139,7 @@ fun ProvisioningChecklistSheet(
                             RadioButton(selected = selectedModelId == model.id, onClick = { selectedModelId = model.id })
                             Column {
                                 Text("${model.displayName}${if (model.id == recommendedModel.id) " • Recommended" else ""}", style = type.body.copy(fontWeight = FontWeight.Bold), color = colors.textPrimary)
-                                Text("${model.sizeLabel} • arm64 Android", style = type.log, color = colors.textSecondary)
+                                Text("${model.sizeLabel} • >= ${model.minimumRamMb} MB RAM • arm64 Android", style = type.log, color = colors.textSecondary)
                             }
                         }
                     }
@@ -238,9 +247,13 @@ fun ProvisioningChecklistSheet(
             status = downloadStatus,
             recommendedModel = recommendedModel,
             aiAvailable = aiAvailable,
+            isAiUserEnabled = isAiUserEnabled,
+            thermalLabel = thermalLabel,
+            compatibilitySummary = compatibilitySummary,
             availableStorageBytes = availableModelStorageBytes,
             onDownload = { showDownloadApproval = true },
             onPause = onPauseModelDownload,
+            onToggleAiEnabled = onToggleAiEnabled,
         )
 
         LazyColumn(
@@ -421,9 +434,13 @@ private fun ModelDownloadCard(
     status: ModelDownloadStatus,
     recommendedModel: GemmaModelSpec?,
     aiAvailable: Boolean,
+    isAiUserEnabled: Boolean,
+    thermalLabel: String,
+    compatibilitySummary: String?,
     availableStorageBytes: Long,
     onDownload: () -> Unit,
     onPause: () -> Unit,
+    onToggleAiEnabled: (Boolean) -> Unit,
 ) {
     val colors = AegisTheme.colors
     val type = AegisTheme.typography
@@ -451,19 +468,20 @@ private fun ModelDownloadCard(
                 modifier = Modifier
                     .size(40.dp)
                     .clip(CircleShape)
-                    .background(if (status.state == ModelDownloadStatus.COMPLETE) colors.secondaryTint else colors.primaryTint),
+                    .background(if (status.state == ModelDownloadStatus.COMPLETE && isAiUserEnabled) colors.secondaryTint else colors.primaryTint),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     Icons.Filled.VerifiedUser,
                     contentDescription = null,
-                    tint = if (status.state == ModelDownloadStatus.COMPLETE) colors.secondary else colors.primary,
+                    tint = if (status.state == ModelDownloadStatus.COMPLETE && isAiUserEnabled) colors.secondary else colors.primary,
                 )
             }
             Column(Modifier.weight(1f)) {
-                Text("ON-DEVICE GEMMA", style = type.log.copy(fontWeight = FontWeight.Bold), color = colors.primary)
+                Text("ON-DEVICE GEMMA • THERMAL: ${thermalLabel.uppercase()}", style = type.log.copy(fontWeight = FontWeight.Bold), color = colors.primary)
                 Text(
                     when {
+                        !isAiUserEnabled -> "On-device AI disabled by user. Enable to download or run Gemma locally."
                         !aiAvailable -> "Optional AI unavailable on this memory tier; survival tools remain available."
                         status.state == ModelDownloadStatus.COMPLETE -> "${model?.displayName ?: "Gemma"} verified • ready for offline use"
                         downloading -> if (status.state == ModelDownloadStatus.VERIFYING) "Checking file integrity…" else "Downloading ${model?.displayName ?: "Gemma"}"
@@ -475,6 +493,19 @@ private fun ModelDownloadCard(
                     color = colors.textPrimary,
                 )
             }
+            Switch(
+                checked = isAiUserEnabled,
+                onCheckedChange = onToggleAiEnabled,
+                modifier = Modifier.testTag("provisioning_ai_enable_toggle"),
+            )
+        }
+        if (!compatibilitySummary.isNullOrBlank()) {
+            Text(
+                text = compatibilitySummary,
+                style = type.log,
+                color = colors.textSecondary,
+                modifier = Modifier.testTag("provisioning_ai_compatibility_summary"),
+            )
         }
         if (downloading || status.state == ModelDownloadStatus.PAUSED) {
             LinearProgressIndicator(
@@ -492,7 +523,7 @@ private fun ModelDownloadCard(
         status.message?.takeIf { status.state == ModelDownloadStatus.FAILED || status.state == ModelDownloadStatus.PAUSED }?.let {
             Text(it, style = type.log, color = if (status.state == ModelDownloadStatus.FAILED) colors.error else colors.warning)
         }
-        if (aiAvailable) {
+        if (aiAvailable && isAiUserEnabled) {
             if (downloading) {
                 TextButton(onClick = onPause) { Text("Pause download") }
             } else if (status.state != ModelDownloadStatus.COMPLETE || model == null) {
@@ -500,7 +531,9 @@ private fun ModelDownloadCard(
                     onClick = onDownload,
                     colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = colors.onPrimary),
                     shape = AegisShapes.Capsule,
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("provisioning_choose_download_button"),
                 ) {
                     Text(if (status.state == ModelDownloadStatus.PAUSED) "Resume download" else "Choose model & download", fontWeight = FontWeight.Bold)
                 }

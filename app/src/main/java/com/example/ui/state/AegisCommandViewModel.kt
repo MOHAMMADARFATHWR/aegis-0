@@ -10,6 +10,7 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -17,6 +18,7 @@ import android.speech.SpeechRecognizer
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.agent.AdaptiveGemmaManager
 import com.example.agent.AegisToolRegistry
 import com.example.agent.AgentTurnEvent
 import com.example.agent.DeviceCapabilityInspector
@@ -51,6 +53,7 @@ import com.example.data.VaultIndexForegroundService
 import com.example.data.db.AegisDatabase
 import com.example.data.db.TrackPointEntity
 import com.example.hal.BaroHal
+import com.example.hal.BatteryReliabilityPolicy
 import com.example.hal.CheckInTimerManager
 import com.example.hal.CompassHal
 import com.example.hal.CompassReading
@@ -66,6 +69,7 @@ import com.example.hal.PowerThermalHal
 import com.example.hal.RfScanHal
 import com.example.hal.SolarEphemeris
 import com.example.hal.StepHal
+import com.example.mesh.AlertReceiptStatus
 import com.example.mesh.MeshChannel
 import com.example.mesh.MeshForegroundService
 import com.example.mesh.MeshRepository
@@ -76,6 +80,10 @@ import com.example.mesh.SosEmergencyType
 import com.example.mesh.SosPayload
 import com.example.mesh.SosState
 import com.example.mesh.SosStateMachine
+import com.example.mesh.TripSafetySession
+import com.example.mesh.TrustedCircleInviteCodec
+import com.example.mesh.TrustedContact
+import com.example.i18n.AegisLanguage
 import com.example.ui.screens.ActiveNavigationTarget
 import com.example.ui.screens.IntelSubTab
 import com.example.ui.screens.IntelUiState
@@ -196,6 +204,11 @@ class AegisCommandViewModel @JvmOverloads constructor(
 
     private val _intelState = MutableStateFlow(
         IntelUiState(
+            selectedTab = if (prefs.getAppOperatingMode() == AppOperatingMode.EVERYDAY) {
+                IntelSubTab.VAULT
+            } else {
+                IntelSubTab.RF_SCANNER
+            },
             rfRetentionHours = prefs.getRfRetentionHours(),
             checkInIntervalMin = prefs.getCheckInIntervalMinutes(),
             strideMeters = prefs.getStrideMeters(),
@@ -253,7 +266,10 @@ class AegisCommandViewModel @JvmOverloads constructor(
         prefs = prefs,
         isRfSilentProvider = { _uiState.value.isRfSilent },
         onHapticAlarm = { triggerHapticPulse(200L) },
-        onEscalateToSos = { armSosBeacon("Missed check-in timer auto-SOS") },
+        onEscalateToSos = {
+            armSosBeacon("Missed check-in timer auto-SOS")
+            dispatchTrustedCircleAlert("AUTO-SOS: Check-in timer expired without confirmation")
+        },
     )
 
     private val cachedHashes = mutableMapOf<String, String>()
@@ -327,6 +343,7 @@ class AegisCommandViewModel @JvmOverloads constructor(
         val profile = prefs.getPowerProfile() ?: autoProfileForBattery(batteryPct)
         val hasPin = prefs.getNormalPinHash() != null
 
+        val initialMode = prefs.getAppOperatingMode()
         return AegisShellState(
             isRfSilent = rfSilent,
             nightRedMode = nightRed,
@@ -342,6 +359,12 @@ class AegisCommandViewModel @JvmOverloads constructor(
             isLockedWithPin = hasPin,
             isDuressMode = prefs.isDuressVaultActive(),
             useImperialUnits = prefs.isImperialUnits(),
+            appOperatingMode = initialMode,
+            hasCompletedModeOnboarding = prefs.hasCompletedModeOnboarding(),
+            appLanguage = prefs.getAppLanguage(),
+            isAiUserEnabled = prefs.isAiUserEnabled(),
+            preferredBackendOverride = prefs.getPreferredAiBackend(),
+            selectedModelId = prefs.getSelectedModelId(),
         )
     }
 
@@ -430,7 +453,10 @@ class AegisCommandViewModel @JvmOverloads constructor(
         gnssObserverJob?.cancel()
         gnssObserverJob = viewModelScope.launch {
             runCatching {
-                gnssHal.observeGnss(powerProfile)
+                gnssHal.observeGnss(
+                    powerProfile = powerProfile,
+                    isSosActive = _uiState.value.isSosArmed,
+                )
                     .catch { emit(HalResult.Error(it)) }
                     .collect { result ->
                         when (result) {
@@ -1044,6 +1070,14 @@ class AegisCommandViewModel @JvmOverloads constructor(
         runCatching { OfflineTileDownloadService.deleteRegion(getApplication(), regionId) }
     }
 
+    fun verifyOfflineRegion(regionId: Long) {
+        runCatching { offlineTileManager?.verifyRegionIntegrity(regionId) }
+    }
+
+    fun updateOfflineRegion(regionId: Long) {
+        runCatching { OfflineTileDownloadService.updateRegion(getApplication(), regionId) }
+    }
+
     fun viewOfflineRegionOnMap(region: OfflineRegionSummary) {
         _uiState.update {
             it.copy(
@@ -1085,19 +1119,55 @@ class AegisCommandViewModel @JvmOverloads constructor(
             )
         }.getOrNull()
         val thermal = runCatching {
-            (app.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)?.currentThermalStatus
-        }.getOrNull() ?: android.os.PowerManager.THERMAL_STATUS_NONE
-        val recommendation = preFlight?.let {
-            GemmaModelCatalog.recommended(it.deviceTier, it.totalRamMb, it.availableRamMb, thermal)
-        }
+            (app.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.currentThermalStatus
+        }.getOrNull() ?: PowerManager.THERMAL_STATUS_NONE
         val autoProfile = prefs.getPowerProfile() ?: autoProfileForBattery(battery)
+        val totalRamMb = preFlight?.totalRamMb ?: _uiState.value.totalRamMb
+        val availableRamMb = preFlight?.availableRamMb ?: _uiState.value.availableRamMb
+        val policy = AdaptiveGemmaManager.evaluateAdaptivePolicy(
+            isAiUserEnabled = _uiState.value.isAiUserEnabled,
+            totalRamMb = totalRamMb,
+            availableRamMb = availableRamMb,
+            thermalStatus = thermal,
+            powerProfile = autoProfile,
+            userSelectedModelId = _uiState.value.selectedModelId,
+            backendOverride = _uiState.value.preferredBackendOverride,
+        )
+        val targetSpec = policy.recommendedModel ?: GemmaModelCatalog.E2B
+        val targetFile = java.io.File(provisioningRepo.modelDirectory(), targetSpec.fileName)
+        val compat = AdaptiveGemmaManager.checkModelCompatibility(
+            file = if (targetFile.exists()) targetFile else modelFile,
+            totalRamMb = totalRamMb,
+            availableRamMb = availableRamMb,
+        )
+        val deviceAudit = BatteryReliabilityPolicy.evaluateDeviceCompatibility(
+            totalRamMb = totalRamMb,
+            availableRamMb = availableRamMb,
+            powerProfile = autoProfile,
+            isSosActive = _uiState.value.isSosArmed,
+            hasPlayServices = gnssHal.isPlayServicesLocationAvailable(),
+            hasBarometer = hardwareBridge.hasBarometer(),
+            hasCompass = !_uiState.value.telemetry.compassUnavailable,
+            hasTelephony = _uiState.value.emergencyDialAvailable,
+        )
         _uiState.update {
             it.copy(
                 batteryPct = battery,
                 powerProfile = autoProfile,
-                deviceTier = preFlight?.deviceTier ?: it.deviceTier,
-                availableRamMb = preFlight?.availableRamMb ?: it.availableRamMb,
-                recommendedModelId = recommendation?.id,
+                deviceTier = preFlight?.deviceTier ?: policy.deviceTier,
+                totalRamMb = totalRamMb,
+                availableRamMb = availableRamMb,
+                thermalStatus = thermal,
+                thermalLabel = policy.thermalLabel,
+                recommendedModelId = policy.recommendedModel?.id,
+                modelCompatibilitySummary = if (!it.isAiUserEnabled) {
+                    policy.reasonSummary
+                } else {
+                    "${policy.reasonSummary} • ${compat.summary}"
+                },
+                gpsSamplingSummary = deviceAudit.gpsPolicySummary,
+                bleDutyCycleSummary = deviceAudit.bleDutyCycleSummary,
+                deviceCompatibilitySummary = deviceAudit.deviceClassLabel,
                 availableModelStorageBytes = runCatching {
                     android.os.StatFs(provisioningRepo.modelDirectory().absolutePath).availableBytes
                 }.getOrDefault(0L),
@@ -1124,11 +1194,19 @@ class AegisCommandViewModel @JvmOverloads constructor(
     }
 
     fun startModelDownload(modelId: String, allowMobileData: Boolean) {
+        if (!_uiState.value.isAiUserEnabled) {
+            _uiState.update {
+                it.copy(modelBannerMessage = "Enable On-Device AI first before downloading a Gemma model.")
+            }
+            return
+        }
         val spec = GemmaModelCatalog.byId(modelId) ?: return
         if (!_uiState.value.deviceTier.llmSupported) {
             _uiState.update { it.copy(modelBannerMessage = "Gemma is unavailable on this memory tier. All offline survival tools remain available.") }
             return
         }
+        prefs.setSelectedModelId(spec.id)
+        _uiState.update { it.copy(selectedModelId = spec.id) }
         GemmaDownloadService.start(getApplication(), spec, allowMobileData)
     }
 
@@ -1154,6 +1232,17 @@ class AegisCommandViewModel @JvmOverloads constructor(
 
     fun autoInitializeModelIfReady() {
         viewModelScope.launch {
+            if (!_uiState.value.isAiUserEnabled) {
+                appScope.launch { agent.shutdown() }
+                _uiState.update {
+                    it.copy(
+                        llmState = LlmEngineState.Unloaded,
+                        modelBannerMessage = "On-device AI disabled by user. Offline maps, compass, SOS, mesh, and manuals remain active.",
+                        modelCompatibilitySummary = "On-device AI disabled by user. Offline maps, SOS, mesh, and manuals remain active.",
+                    )
+                }
+                return@launch
+            }
             if (_uiState.value.powerProfile == PowerProfile.SURVIVAL) {
                 _uiState.update {
                     it.copy(modelBannerMessage = "Survival power profile (<15%): Gemma 4 unloaded to save battery.")
@@ -1170,8 +1259,33 @@ class AegisCommandViewModel @JvmOverloads constructor(
                 )
             }.getOrNull() ?: return@launch
             val thermal = runCatching {
-                (app.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)?.currentThermalStatus
-            }.getOrNull() ?: android.os.PowerManager.THERMAL_STATUS_NONE
+                (app.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.currentThermalStatus
+            }.getOrNull() ?: PowerManager.THERMAL_STATUS_NONE
+
+            val policy = AdaptiveGemmaManager.evaluateAdaptivePolicy(
+                isAiUserEnabled = _uiState.value.isAiUserEnabled,
+                totalRamMb = preFlight.totalRamMb,
+                availableRamMb = preFlight.availableRamMb,
+                thermalStatus = thermal,
+                powerProfile = _uiState.value.powerProfile,
+                userSelectedModelId = _uiState.value.selectedModelId,
+                backendOverride = _uiState.value.preferredBackendOverride,
+            )
+            if (!policy.aiAllowed) {
+                appScope.launch { agent.shutdown() }
+                _uiState.update {
+                    it.copy(
+                        totalRamMb = preFlight.totalRamMb,
+                        availableRamMb = preFlight.availableRamMb,
+                        thermalStatus = thermal,
+                        thermalLabel = policy.thermalLabel,
+                        modelBannerMessage = policy.reasonSummary,
+                        modelCompatibilitySummary = policy.reasonSummary,
+                    )
+                }
+                return@launch
+            }
+
             if (modelFile.name.contains("E4B", ignoreCase = true) &&
                 !DeviceCapabilityInspector.shouldUseE4B(preFlight.totalRamMb, preFlight.availableRamMb, thermal)) {
                 modelFile = java.io.File(modelFile.parentFile, "gemma-4-E2B-it.litertlm")
@@ -1180,6 +1294,23 @@ class AegisCommandViewModel @JvmOverloads constructor(
                 }.getOrNull() ?: return@launch
                 _uiState.update { it.copy(modelBannerMessage = "Adaptive AI selected Gemma E2B to preserve memory and thermal headroom.") }
             }
+
+            val compatReport = AdaptiveGemmaManager.checkModelCompatibility(
+                file = modelFile,
+                totalRamMb = preFlight.totalRamMb,
+                availableRamMb = preFlight.availableRamMb,
+            )
+            _uiState.update {
+                it.copy(
+                    totalRamMb = preFlight.totalRamMb,
+                    availableRamMb = preFlight.availableRamMb,
+                    thermalStatus = thermal,
+                    thermalLabel = policy.thermalLabel,
+                    recommendedModelId = policy.recommendedModel?.id ?: it.recommendedModelId,
+                    modelCompatibilitySummary = "${policy.reasonSummary} • ${compatReport.summary}",
+                )
+            }
+
             val modelIntegrity = provisioningRepo.verifyCatalogModelForInference(modelFile)
             if (modelIntegrity.isFailure) {
                 val message = "Model verification failed: ${modelIntegrity.exceptionOrNull()?.message ?: "unknown error"}"
@@ -1202,22 +1333,49 @@ class AegisCommandViewModel @JvmOverloads constructor(
                 return@launch
             }
 
-            val preferredBackend = if (
-                _uiState.value.powerProfile == PowerProfile.CONSERVE ||
-                DeviceCapabilityInspector.isEmulator()
-            ) {
-                InferenceBackend.CPU
-            } else {
-                preFlight.deviceTier.preferredBackend
-            }
-
             val cachePath = runCatching { app.cacheDir.absolutePath }.getOrNull()
             agent.initialize(
                 modelPath = modelFile.absolutePath,
-                preferredBackend = preferredBackend,
-                thinkingTokenBudget = _uiState.value.powerProfile.thinkingBudget.coerceAtLeast(128),
+                preferredBackend = policy.preferredBackend,
+                thinkingTokenBudget = policy.thinkingTokenBudget,
                 cacheDir = cachePath,
             )
+        }
+    }
+
+    fun setAiUserEnabled(enabled: Boolean) {
+        prefs.setAiUserEnabled(enabled)
+        _uiState.update {
+            it.copy(
+                isAiUserEnabled = enabled,
+                modelBannerMessage = if (enabled) {
+                    null
+                } else {
+                    "On-device AI disabled by user. Offline maps, compass, SOS, mesh, and manuals remain active."
+                },
+                modelCompatibilitySummary = if (enabled) {
+                    it.modelCompatibilitySummary
+                } else {
+                    "On-device AI disabled by user. Offline maps, SOS, mesh, and manuals remain active."
+                },
+            )
+        }
+        if (!enabled) {
+            runCatching { pauseModelDownload() }
+            appScope.launch { agent.shutdown() }
+            _uiState.update { it.copy(llmState = LlmEngineState.Unloaded) }
+        } else {
+            runCatching { refreshSystemReadings() }
+            runCatching { autoInitializeModelIfReady() }
+        }
+    }
+
+    fun setPreferredAiBackend(backend: InferenceBackend?) {
+        prefs.setPreferredAiBackend(backend)
+        _uiState.update { it.copy(preferredBackendOverride = backend) }
+        runCatching { refreshSystemReadings() }
+        if (_uiState.value.isAiUserEnabled) {
+            runCatching { autoInitializeModelIfReady() }
         }
     }
 
@@ -1274,6 +1432,29 @@ class AegisCommandViewModel @JvmOverloads constructor(
         _uiState.update { it.copy(useImperialUnits = next) }
     }
 
+    fun setAppOperatingMode(mode: AppOperatingMode) {
+        prefs.setAppOperatingMode(mode)
+        prefs.setCompletedModeOnboarding(true)
+        _uiState.update {
+            it.copy(
+                appOperatingMode = mode,
+                hasCompletedModeOnboarding = true,
+            )
+        }
+        if (mode == AppOperatingMode.EVERYDAY && _intelState.value.selectedTab == IntelSubTab.RF_SCANNER) {
+            _intelState.update { it.copy(selectedTab = IntelSubTab.VAULT) }
+        }
+    }
+
+    fun reopenModeOnboarding() {
+        _uiState.update { it.copy(hasCompletedModeOnboarding = false) }
+    }
+
+    fun setAppLanguage(language: AegisLanguage) {
+        prefs.setAppLanguage(language)
+        _uiState.update { it.copy(appLanguage = language) }
+    }
+
     fun dismissSafetyBanner() {
         _uiState.update { it.copy(showSafetyBanner = false) }
     }
@@ -1301,12 +1482,27 @@ class AegisCommandViewModel @JvmOverloads constructor(
         } else {
             "BLE GATT Mesh"
         }
+        val duress = prefs.isDuressVaultActive()
+        val persistedContacts = if (duress) {
+            emptyList()
+        } else {
+            TrustedCircleInviteCodec.decodeContactsJson(prefs.getTrustedContactsJson())
+        }
+        val persistedTrip = if (duress) {
+            TripSafetySession()
+        } else {
+            TrustedCircleInviteCodec.decodeTripSessionJson(prefs.getActiveTripSessionJson())
+        }
+        val identity = meshRepo?.crypto?.identity
         return MeshUiState(
-            localCallsign = meshRepo?.crypto?.identity?.shortCallsign() ?: "AEGIS-LOCAL",
-            localQrPayload = meshRepo?.crypto?.identity?.qrSharePayload().orEmpty(),
+            localCallsign = identity?.shortCallsign() ?: "AEGIS-LOCAL",
+            localQrPayload = identity?.qrSharePayload().orEmpty(),
+            localInviteUri = identity?.let { TrustedCircleInviteCodec.createInviteUri(it) }.orEmpty(),
             transportLabel = transportLabel,
             permissionsGranted = hasPerms,
             isBatteryOptimizationExempt = isDozeExempt,
+            trustedContacts = persistedContacts,
+            tripSession = persistedTrip,
         )
     }
 
@@ -1322,6 +1518,11 @@ class AegisCommandViewModel @JvmOverloads constructor(
         val repo = meshRepo
         if (repo != null) {
             viewModelScope.launch {
+                _meshState.value.trustedContacts.forEach { contact ->
+                    runCatching { repo.registerTrustedContactKeys(contact) }
+                }
+            }
+            viewModelScope.launch {
                 runCatching {
                     repo.observePeers().collect { peerList ->
                         _meshState.update { it.copy(peers = peerList) }
@@ -1333,7 +1534,19 @@ class AegisCommandViewModel @JvmOverloads constructor(
                 runCatching {
                     repo.observeMessages().collect { msgs ->
                         val visible = if (_uiState.value.isDuressMode) emptyList() else msgs
-                        _meshState.update { it.copy(messages = visible) }
+                        _meshState.update { current ->
+                            val reconciled = TrustedCircleInviteCodec.reconcileReceiptStatuses(
+                                contacts = current.trustedContacts,
+                                messages = visible,
+                            )
+                            if (reconciled != current.trustedContacts && !_uiState.value.isDuressMode) {
+                                prefs.setTrustedContactsJson(TrustedCircleInviteCodec.encodeContactsJson(reconciled))
+                            }
+                            current.copy(
+                                messages = visible,
+                                trustedContacts = reconciled,
+                            )
+                        }
                     }
                 }
             }
@@ -1352,12 +1565,18 @@ class AegisCommandViewModel @JvmOverloads constructor(
                     sos is SosState.Broadcasting ||
                     sos is SosState.Retrying ||
                     sos is SosState.Acked
+                val wasArmed = _uiState.value.isSosArmed
                 _meshState.update { it.copy(sosState = sos) }
                 _uiState.update { shell ->
                     shell.copy(
                         isSosArmed = armed,
                         dockVisible = if (armed) true else shell.dockVisible,
+                        gpsSamplingSummary = BatteryReliabilityPolicy.formatGpsPolicySummary(shell.powerProfile, armed),
+                        bleDutyCycleSummary = BatteryReliabilityPolicy.buildBleDutyCycle(shell.powerProfile, armed).summary,
                     )
+                }
+                if (armed != wasArmed && _uiState.value.powerProfile == PowerProfile.SURVIVAL) {
+                    observeGnssHal(_uiState.value.powerProfile)
                 }
             }
         }
@@ -1487,6 +1706,220 @@ class AegisCommandViewModel @JvmOverloads constructor(
         return meshRepo?.shortAuthStringForPeer(publicKeyHex)
     }
 
+    fun addTrustedContactByInvite(
+        inviteUri: String,
+        customName: String? = null,
+        role: String = "Family",
+    ) {
+        val parsed = TrustedCircleInviteCodec.parseInviteUri(
+            rawInvite = inviteUri,
+            overrideName = customName,
+            overrideRole = role,
+        )
+        parsed.fold(
+            onSuccess = { newContact ->
+                val updated = (listOf(newContact) + _meshState.value.trustedContacts.filterNot {
+                    it.peerIdHex.equals(newContact.peerIdHex, ignoreCase = true)
+                }).take(16)
+                prefs.setTrustedContactsJson(TrustedCircleInviteCodec.encodeContactsJson(updated))
+                _meshState.update { it.copy(trustedContacts = updated, sendError = null) }
+                viewModelScope.launch {
+                    runCatching { meshRepo?.registerTrustedContactKeys(newContact) }
+                }
+            },
+            onFailure = { err ->
+                _meshState.update {
+                    it.copy(sendError = err.message ?: "Invalid Trusted Circle invitation URI.")
+                }
+            },
+        )
+    }
+
+    fun removeTrustedContact(peerIdHex: String) {
+        val updated = _meshState.value.trustedContacts.filterNot {
+            it.peerIdHex.equals(peerIdHex, ignoreCase = true)
+        }
+        prefs.setTrustedContactsJson(TrustedCircleInviteCodec.encodeContactsJson(updated))
+        _meshState.update { it.copy(trustedContacts = updated) }
+    }
+
+    fun toggleTrustedContactLocationShare(peerIdHex: String) {
+        val updated = _meshState.value.trustedContacts.map { contact ->
+            if (contact.peerIdHex.equals(peerIdHex, ignoreCase = true)) {
+                contact.copy(shareTripLocation = !contact.shareTripLocation)
+            } else {
+                contact
+            }
+        }
+        prefs.setTrustedContactsJson(TrustedCircleInviteCodec.encodeContactsJson(updated))
+        _meshState.update { it.copy(trustedContacts = updated) }
+    }
+
+    fun startTripSharing(
+        destination: String,
+        etaMinutes: Int,
+        checkInMinutes: Int,
+    ) {
+        val now = System.currentTimeMillis()
+        val cleanDest = destination.trim().ifBlank { "Active Trip" }.take(48)
+        val clampedEta = etaMinutes.coerceIn(5, 1440)
+        val clampedCheckIn = checkInMinutes.coerceIn(5, 720)
+
+        startCheckInTimer(clampedCheckIn)
+
+        val session = TripSafetySession(
+            isActive = true,
+            destinationLabel = cleanDest,
+            etaMinutes = clampedEta,
+            checkInIntervalMinutes = clampedCheckIn,
+            startedAtMs = now,
+            etaEpochMs = now + clampedEta * 60_000L,
+            shareLocationEnabled = true,
+            lastBroadcastAtMs = now,
+            lastStatusSummary = "Sharing trip to $cleanDest (ETA ${clampedEta}m • Check-in every ${clampedCheckIn}m)",
+        )
+        prefs.setActiveTripSessionJson(TrustedCircleInviteCodec.encodeTripSessionJson(session))
+        _meshState.update { it.copy(tripSession = session) }
+
+        queueTrustedCircleBroadcast(
+            text = "[TRIP START] En route to $cleanDest (ETA ${clampedEta}m, check-in ${clampedCheckIn}m)",
+            priority = "normal",
+            requireLocationConsent = true,
+        )
+    }
+
+    fun checkInTripOk() {
+        val currentSession = _meshState.value.tripSession
+        val interval = if (currentSession.isActive) {
+            currentSession.checkInIntervalMinutes
+        } else {
+            _intelState.value.checkInIntervalMin
+        }
+        startCheckInTimer(interval)
+        val now = System.currentTimeMillis()
+        if (currentSession.isActive) {
+            val updatedSession = currentSession.copy(
+                lastBroadcastAtMs = now,
+                lastStatusSummary = "Checked in OK for ${currentSession.destinationLabel} • Next check-in in ${interval}m",
+            )
+            prefs.setActiveTripSessionJson(TrustedCircleInviteCodec.encodeTripSessionJson(updatedSession))
+            _meshState.update { it.copy(tripSession = updatedSession) }
+        }
+        queueTrustedCircleBroadcast(
+            text = "[CHECK-IN OK] Safe on route (${currentSession.destinationLabel.ifBlank { "Active Trip" }})",
+            priority = "normal",
+            requireLocationConsent = true,
+        )
+    }
+
+    fun endTripSharing() {
+        val prevDest = _meshState.value.tripSession.destinationLabel.ifBlank { "Trip" }
+        confirmCheckInOk()
+        prefs.setActiveTripSessionJson(null)
+        _meshState.update {
+            it.copy(
+                tripSession = TripSafetySession(
+                    isActive = false,
+                    lastStatusSummary = "Arrived safely at $prevDest.",
+                ),
+            )
+        }
+        queueTrustedCircleBroadcast(
+            text = "[TRIP ARRIVED] Completed trip to $prevDest safely.",
+            priority = "normal",
+            requireLocationConsent = true,
+        )
+    }
+
+    fun dispatchTrustedCircleAlert(note: String) {
+        val cleanNote = note.trim().ifBlank { "Need Trusted Circle emergency assistance" }.take(160)
+        queueTrustedCircleBroadcast(
+            text = "[CIRCLE ALERT] $cleanNote",
+            priority = "sos",
+            requireLocationConsent = false,
+        )
+    }
+
+    private fun queueTrustedCircleBroadcast(
+        text: String,
+        priority: String,
+        requireLocationConsent: Boolean,
+    ) {
+        val contacts = _meshState.value.trustedContacts
+        if (contacts.isEmpty()) return
+        val rfSilent = _uiState.value.isRfSilent
+        val repo = meshRepo
+        val now = System.currentTimeMillis()
+
+        if (rfSilent || repo == null) {
+            val blocked = contacts.map { c ->
+                c.copy(
+                    lastAlertStatus = AlertReceiptStatus.BLOCKED_RF_SILENT_OR_UNVERIFIED,
+                    lastAlertTimestampMs = now,
+                )
+            }
+            prefs.setTrustedContactsJson(TrustedCircleInviteCodec.encodeContactsJson(blocked))
+            _meshState.update { it.copy(trustedContacts = blocked) }
+            return
+        }
+
+        val tel = _uiState.value.telemetry
+        val g = latestGnss
+        val lat = g?.latitude ?: tel.latitude
+        val lon = g?.longitude ?: tel.longitude
+        val acc = g?.accuracyMeters ?: tel.accuracyMeters
+        val bat = _uiState.value.batteryPct
+
+        viewModelScope.launch {
+            val updatedContacts = contacts.map { contact ->
+                val eligible = if (requireLocationConsent) {
+                    contact.shareTripLocation || contact.receiveEmergencyAlerts
+                } else {
+                    contact.receiveEmergencyAlerts
+                }
+                if (!eligible) return@map contact
+                if (!contact.sasVerified || !contact.hasValidCryptoKeys) {
+                    return@map contact.copy(
+                        lastAlertStatus = AlertReceiptStatus.BLOCKED_RF_SILENT_OR_UNVERIFIED,
+                        lastAlertTimestampMs = now,
+                    )
+                }
+
+                runCatching {
+                    repo.registerTrustedContactKeys(contact)
+                    val includeCoords = contact.shareTripLocation && lat != null && lon != null
+                    repo.queueOutboundMessage(
+                        channel = MeshChannel.DIRECT,
+                        text = text,
+                        priority = priority,
+                        targetPeerIdHex = contact.peerIdHex,
+                        lat = if (includeCoords) lat else null,
+                        lon = if (includeCoords) lon else null,
+                        accuracyM = if (includeCoords) acc else null,
+                        batteryPct = bat,
+                    )
+                }.fold(
+                    onSuccess = { entity ->
+                        contact.copy(
+                            lastAlertMsgIdHex = entity.msgId,
+                            lastAlertStatus = AlertReceiptStatus.fromDeliveryStateLabel(entity.state),
+                            lastAlertTimestampMs = now,
+                        )
+                    },
+                    onFailure = {
+                        contact.copy(
+                            lastAlertStatus = AlertReceiptStatus.BLOCKED_RF_SILENT_OR_UNVERIFIED,
+                            lastAlertTimestampMs = now,
+                        )
+                    },
+                )
+            }
+            prefs.setTrustedContactsJson(TrustedCircleInviteCodec.encodeContactsJson(updatedContacts))
+            _meshState.update { it.copy(trustedContacts = updatedContacts) }
+            runCatching { MeshForegroundService.syncWithRfState(getApplication()) }
+        }
+    }
+
     @Suppress("DEPRECATION")
     private fun triggerHapticPulse(durationMs: Long) {
         runCatching {
@@ -1521,7 +1954,14 @@ class AegisCommandViewModel @JvmOverloads constructor(
     fun selectPowerProfile(profile: PowerProfile) {
         powerProfileExplicitlyOverridden = true
         prefs.setPowerProfile(profile)
-        _uiState.update { it.copy(powerProfile = profile) }
+        val sosArmed = _uiState.value.isSosArmed
+        _uiState.update {
+            it.copy(
+                powerProfile = profile,
+                gpsSamplingSummary = BatteryReliabilityPolicy.formatGpsPolicySummary(profile, sosArmed),
+                bleDutyCycleSummary = BatteryReliabilityPolicy.buildBleDutyCycle(profile, sosArmed).summary,
+            )
+        }
         observeGnssHal(profile)
         if (profile == PowerProfile.SURVIVAL) {
             appScope.launch { agent.shutdown() }
@@ -1531,7 +1971,7 @@ class AegisCommandViewModel @JvmOverloads constructor(
         }
     }
 
-    // --- Phase 5: Passive RF, Survival Vault, Dead Reckoning, Check-In & Thermal Observers ---
+    // --- Phase 5 & 6: Passive RF, Survival Vault, Dead Reckoning, Check-In, Thermal & Battery Observers ---
 
     private fun observePhase5Telemetry() {
         rfIntelRepo?.let { repo ->
@@ -1569,6 +2009,7 @@ class AegisCommandViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             checkInTimerManager.state.collect { timerState ->
                 _intelState.update { it.copy(checkInState = timerState) }
+                _meshState.update { it.copy(checkInState = timerState) }
             }
         }
 
@@ -1612,16 +2053,32 @@ class AegisCommandViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             runCatching {
                 powerThermalHal.observePowerAndThermal().collect { status ->
+                    val label = AdaptiveGemmaManager.formatThermalLabel(status.thermalStatus)
                     _uiState.update {
                         it.copy(
                             batteryPct = status.batteryPct,
                             estimatedDrainPctPerHour = status.drainPctPerHour,
+                            thermalStatus = status.thermalStatus,
+                            thermalLabel = label,
+                            isSystemBatterySaver = status.isSystemBatterySaver,
                         )
                     }
-                    if (!powerProfileExplicitlyOverridden && !status.isCharging) {
-                        val targetProfile = autoProfileForBattery(status.batteryPct)
+                    if (!powerProfileExplicitlyOverridden) {
+                        val targetProfile = BatteryReliabilityPolicy.resolveEffectivePowerProfile(
+                            batteryPct = status.batteryPct,
+                            isCharging = status.isCharging,
+                            isSystemBatterySaver = status.isSystemBatterySaver,
+                            userOverride = prefs.getPowerProfile(),
+                        )
                         if (targetProfile != _uiState.value.powerProfile) {
-                            _uiState.update { it.copy(powerProfile = targetProfile) }
+                            val sosArmed = _uiState.value.isSosArmed
+                            _uiState.update {
+                                it.copy(
+                                    powerProfile = targetProfile,
+                                    gpsSamplingSummary = BatteryReliabilityPolicy.formatGpsPolicySummary(targetProfile, sosArmed),
+                                    bleDutyCycleSummary = BatteryReliabilityPolicy.buildBleDutyCycle(targetProfile, sosArmed).summary,
+                                )
+                            }
                             observeGnssHal(targetProfile)
                             if (targetProfile == PowerProfile.SURVIVAL) {
                                 appScope.launch { agent.shutdown() }
@@ -1630,6 +2087,9 @@ class AegisCommandViewModel @JvmOverloads constructor(
                                 }
                             }
                         }
+                    }
+                    if (status.thermalStatus <= PowerManager.THERMAL_STATUS_LIGHT) {
+                        thermalDowngradeTriggered = false
                     }
                     if (status.thermalSevere && !thermalDowngradeTriggered) {
                         val readyState = _uiState.value.llmState as? LlmEngineState.Ready
@@ -1968,6 +2428,28 @@ class AegisCommandViewModel @JvmOverloads constructor(
                     isThinking = true,
                 ),
             )
+        }
+
+        if (!_uiState.value.isAiUserEnabled) {
+            _uiState.update { state ->
+                state.copy(
+                    chatItems = state.chatItems.map { item ->
+                        if (item.id == assistantId) {
+                            ChatItem.AssistantMessage(
+                                id = assistantId,
+                                text = "",
+                                isStreaming = false,
+                                isThinking = false,
+                                errorMessage = "On-device AI is currently disabled. You can re-enable it in Field Settings or the AI status sheet, or use offline Maps, SOS, Mesh, and Manuals FTS5 search directly.",
+                                fixAction = "Open Provisioning",
+                            )
+                        } else {
+                            item
+                        }
+                    },
+                )
+            }
+            return
         }
 
         if (_uiState.value.llmState !is LlmEngineState.Ready) {
