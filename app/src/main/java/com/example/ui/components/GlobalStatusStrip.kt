@@ -89,6 +89,7 @@ import com.example.ui.state.PowerProfile
 import com.example.ui.state.StatusSheetKind
 import com.example.ui.state.TelemetryMode
 import com.example.ui.state.TelemetrySnapshot
+import com.example.ui.theme.AegisGradients
 import com.example.ui.theme.AegisMotion
 import com.example.ui.theme.AegisShapes
 import com.example.ui.theme.AegisTheme
@@ -107,18 +108,13 @@ fun GlobalStatusStrip(
 ) {
     val colors = AegisTheme.colors
     val type = AegisTheme.typography
+    val strings = AegisTheme.strings
     val reducedMotion = AegisTheme.reducedMotion
-
-    val stripBg by animateColorAsState(
-        targetValue = if (state.isRfSilent) colors.errorTint else colors.surfaceBase.copy(alpha = 0.94f),
-        animationSpec = AegisMotion.snappySpring(reducedMotion),
-        label = "strip_bg",
-    )
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(stripBg)
+            .background(AegisGradients.statusStrip(colors, state.isRfSilent))
             .statusBarsPadding()
             .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -137,12 +133,12 @@ fun GlobalStatusStrip(
             ) {
                 Icon(
                     imageVector = Icons.Filled.BluetoothDisabled,
-                    contentDescription = "RF Silent active",
+                    contentDescription = strings.rfSilentLabel,
                     tint = colors.error,
                     modifier = Modifier.size(14.dp),
                 )
                 Text(
-                    text = "NO TRANSMIT • RF-SILENT GUARD ACTIVE",
+                    text = strings.rfSilentBanner,
                     style = type.log.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.4.sp),
                     color = colors.error,
                     maxLines = 1,
@@ -166,11 +162,11 @@ fun GlobalStatusStrip(
                 val isEveryday = state.appOperatingMode == AppOperatingMode.EVERYDAY
                 StatusPill(
                     icon = if (isEveryday) Icons.Filled.Shield else Icons.Filled.Terminal,
-                    label = state.appOperatingMode.badgeLabel,
+                    label = if (isEveryday) strings.everydayBadge else strings.fieldBadge,
                     tint = if (isEveryday) colors.secondary else colors.primary,
                     bg = if (isEveryday) colors.secondaryTint else colors.primaryTint,
                     borderColor = if (isEveryday) colors.secondary.copy(alpha = 0.45f) else colors.primary.copy(alpha = 0.45f),
-                    contentDesc = "Operating mode: ${state.appOperatingMode.title}. Tap to switch.",
+                    contentDesc = if (isEveryday) strings.everydayModeTitle else strings.fieldModeTitle,
                     testTag = "pill_operating_mode",
                     onClick = onToggleOperatingMode,
                 )
@@ -188,7 +184,7 @@ fun GlobalStatusStrip(
                 )
 
                 val (aiLabel, aiTint, aiBg, aiBorder) = if (!state.isAiUserEnabled) {
-                    Quad("Disabled", colors.textSecondary, colors.surfaceContainerHigh, colors.outlineSubtle)
+                    Quad(strings.aiDisabledPill, colors.textSecondary, colors.surfaceContainerHigh, colors.outlineSubtle)
                 } else {
                     when (val llm = state.llmState) {
                         is LlmEngineState.Ready -> Quad(
@@ -197,11 +193,11 @@ fun GlobalStatusStrip(
                             colors.secondaryTint,
                             colors.secondary.copy(alpha = 0.4f),
                         )
-                        is LlmEngineState.Loading -> Quad("Load", colors.primary, colors.primaryTint, colors.primary.copy(alpha = 0.4f))
-                        is LlmEngineState.Generating -> Quad("Gen", colors.primary, colors.primaryTint, colors.primary.copy(alpha = 0.4f))
-                        is LlmEngineState.Failed -> Quad("Off", colors.error, colors.errorTint, colors.error.copy(alpha = 0.45f))
+                        is LlmEngineState.Loading -> Quad(strings.aiLoadPill, colors.primary, colors.primaryTint, colors.primary.copy(alpha = 0.4f))
+                        is LlmEngineState.Generating -> Quad(strings.aiGenPill, colors.primary, colors.primaryTint, colors.primary.copy(alpha = 0.4f))
+                        is LlmEngineState.Failed -> Quad(strings.aiOffPill, colors.error, colors.errorTint, colors.error.copy(alpha = 0.45f))
                         LlmEngineState.Unloaded, LlmEngineState.Closing ->
-                            Quad("Idle", colors.textSecondary, colors.surfaceContainerHigh, colors.outlineSubtle)
+                            Quad(strings.aiIdlePill, colors.textSecondary, colors.surfaceContainerHigh, colors.outlineSubtle)
                     }
                 }
                 StatusPill(
@@ -433,16 +429,17 @@ fun RfSilentHoldToggle(
                 tint = if (isRfSilent) fgColor else colors.secondary,
                 modifier = Modifier.size(15.dp),
             )
+            val strings = AegisTheme.strings
             Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
                 Text(
-                    text = if (isRfSilent) "RF-OFF" else "RF-ON",
+                    text = if (isRfSilent) strings.rfOffLabel else strings.rfOnLabel,
                     style = type.log.copy(fontWeight = FontWeight.Bold, fontSize = 11.sp, lineHeight = 13.sp),
                     color = fgColor,
                     maxLines = 1,
                     softWrap = false,
                 )
                 Text(
-                    text = if (isHolding) "HOLD…" else "0.8s",
+                    text = if (isHolding) strings.holdLabel else "0.8s",
                     style = type.log.copy(fontSize = 9.5.sp, lineHeight = 11.sp),
                     color = fgColor.copy(alpha = 0.78f),
                     maxLines = 1,
@@ -471,6 +468,7 @@ fun StatusDetailBottomSheet(
 ) {
     val colors = AegisTheme.colors
     val type = AegisTheme.typography
+    val strings = AegisTheme.strings
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -482,6 +480,7 @@ fun StatusDetailBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .background(AegisGradients.bottomSheetContainer(colors))
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp)
                 .padding(bottom = 28.dp),
@@ -492,8 +491,8 @@ fun StatusDetailBottomSheet(
                     val tel = state.telemetry
                     val locked = tel.mode == TelemetryMode.GNSS
                     SheetHeaderRow(
-                        kicker = "LIVE HARDWARE TELEMETRY",
-                        title = "GNSS & Barometer",
+                        kicker = strings.gnssSheetKicker,
+                        title = strings.gnssSheetTitle,
                         badgeText = tel.mode.name,
                         badgeColor = if (locked) colors.secondary else colors.warning,
                     )
@@ -552,7 +551,7 @@ fun StatusDetailBottomSheet(
 
                     SheetPrimaryButton(
                         icon = Icons.Filled.Explore,
-                        label = "Open Tactical Navigation Map",
+                        label = strings.openNavMapButton,
                         testTag = "sheet_open_nav",
                         onClick = {
                             onDismiss()
@@ -565,17 +564,17 @@ fun StatusDetailBottomSheet(
                     val llm = state.llmState
                     val ready = state.isAiUserEnabled && llm is LlmEngineState.Ready
                     SheetHeaderRow(
-                        kicker = "ADAPTIVE ON-DEVICE INFERENCE",
-                        title = "Gemma 4 Engine",
+                        kicker = strings.aiSheetKicker,
+                        title = strings.aiSheetTitle,
                         badgeText = if (!state.isAiUserEnabled) {
-                            "DISABLED"
+                            strings.badgeOff
                         } else {
                             when (llm) {
                                 is LlmEngineState.Ready -> llm.backend.name
-                                is LlmEngineState.Loading -> "LOADING"
-                                is LlmEngineState.Generating -> "ACTIVE"
-                                is LlmEngineState.Failed -> "OFFLINE"
-                                else -> "IDLE"
+                                is LlmEngineState.Loading -> strings.aiLoadPill
+                                is LlmEngineState.Generating -> strings.aiGenPill
+                                is LlmEngineState.Failed -> strings.aiOffPill
+                                else -> strings.aiIdlePill
                             }
                         },
                         badgeColor = if (ready) colors.secondary else colors.primary,
@@ -587,7 +586,7 @@ fun StatusDetailBottomSheet(
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = 56.dp)
                             .clip(AegisShapes.BentoTile)
-                            .background(colors.surfaceContainerHigh)
+                            .background(AegisGradients.rowSurface(colors))
                             .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.BentoTile)
                             .clickable(role = Role.Switch) { onToggleAiEnabled(!state.isAiUserEnabled) }
                             .padding(horizontal = 14.dp, vertical = 10.dp)
@@ -597,7 +596,7 @@ fun StatusDetailBottomSheet(
                     ) {
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = "On-Device AI Assistant (Gemma 4)",
+                                text = strings.aiAssistantTitle,
                                 style = type.body.copy(fontWeight = FontWeight.Bold),
                                 color = colors.textPrimary,
                             )
@@ -716,7 +715,7 @@ fun StatusDetailBottomSheet(
 
                     SheetPrimaryButton(
                         icon = Icons.Filled.Memory,
-                        label = "Open Provisioning Checklist",
+                        label = strings.openProvisioningButton,
                         testTag = "sheet_open_provisioning",
                         onClick = {
                             onDismiss()
@@ -727,9 +726,9 @@ fun StatusDetailBottomSheet(
 
                 StatusSheetKind.MESH_PEERS -> {
                     SheetHeaderRow(
-                        kicker = "OFFLINE DTN TRANSPORT",
-                        title = "Zero-Net Mesh",
-                        badgeText = if (state.isRfSilent) "RF-SILENT" else "${meshState.peers.size} PEERS",
+                        kicker = strings.meshSheetKicker,
+                        title = strings.meshSheetTitle,
+                        badgeText = if (state.isRfSilent) strings.rfOffLabel else "${meshState.peers.size}",
                         badgeColor = if (state.isRfSilent) colors.error else if (meshState.peers.isNotEmpty()) colors.secondary else colors.primary,
                     )
 
@@ -800,7 +799,7 @@ fun StatusDetailBottomSheet(
 
                     SheetPrimaryButton(
                         icon = Icons.Filled.Hub,
-                        label = "Open Mesh Radar & DTN Chat",
+                        label = strings.openMeshButton,
                         testTag = "sheet_open_mesh",
                         onClick = {
                             onDismiss()
@@ -811,8 +810,8 @@ fun StatusDetailBottomSheet(
 
                 StatusSheetKind.POWER_PROFILE -> {
                     SheetHeaderRow(
-                        kicker = "ENDURANCE & OPTICS",
-                        title = "Power & Display",
+                        kicker = strings.powerSheetKicker,
+                        title = strings.powerSheetTitle,
                         badgeText = "${state.batteryPct}%",
                         badgeColor = when {
                             state.batteryPct < 15 -> colors.error
@@ -948,8 +947,8 @@ fun StatusDetailBottomSheet(
                                 tint = colors.primary,
                             )
                             Column {
-                                Text("Night-Vision Red-Shift", style = type.body.copy(fontWeight = FontWeight.SemiBold), color = colors.textPrimary)
-                                Text("Scotopic mode • luminance ≤ #EF9A9A", style = type.label, color = colors.textSecondary)
+                                Text(strings.nightRedTitle, style = type.body.copy(fontWeight = FontWeight.SemiBold), color = colors.textPrimary)
+                                Text(strings.nightRedSubtitle, style = type.label, color = colors.textSecondary)
                             }
                         }
                         Switch(
@@ -963,7 +962,7 @@ fun StatusDetailBottomSheet(
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = 48.dp)
                             .clip(AegisShapes.Pill)
-                            .background(colors.surfaceContainerHigh)
+                            .background(AegisGradients.rowSurface(colors))
                             .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.Pill)
                             .clickable {
                                 onDismiss()
@@ -976,7 +975,7 @@ fun StatusDetailBottomSheet(
                     ) {
                         Icon(Icons.Filled.Tune, contentDescription = null, tint = colors.primary, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("All Field Settings (Units, Coords, Security)", style = type.label.copy(fontWeight = FontWeight.Bold), color = colors.primary)
+                        Text(strings.openFullSettingsButton, style = type.label.copy(fontWeight = FontWeight.Bold), color = colors.primary)
                     }
                 }
             }

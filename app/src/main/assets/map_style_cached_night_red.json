@@ -26,10 +26,11 @@
       "type": "raster",
       "source": "aegis_cached_raster",
       "paint": {
-        "raster-opacity": 0.50,
-        "raster-saturation": -1.0,
-        "raster-brightness-max": 0.35,
-        "raster-contrast": 0.25
+        "raster-opacity": 0.72,
+        "raster-saturation": -0.85,
+        "raster-brightness-min": 0.04,
+        "raster-brightness-max": 0.48,
+        "raster-contrast": 0.38
       }
     }
   ]

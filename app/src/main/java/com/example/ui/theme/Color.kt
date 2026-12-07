@@ -36,6 +36,16 @@ object TacticalDarkPalette {
 
     val TextPrimary = Color(0xFFF1F5F9)
     val TextSecondary = Color(0xFF94A3B8)
+
+    // Lush atmospheric gradient stops (deep steel-navy twilight -> midnight slate -> obsidian abyss)
+    val GradientTop = Color(0xFF1A3147)
+    val GradientMid = Color(0xFF101F2E)
+    val GradientBottom = Color(0xFF070E15)
+    val GradientEverydayTop = Color(0xFF12363A)
+    val GradientSosTop = Color(0xFF341219)
+    val GradientAccentPrimary = Color(0xFFF59E0B)
+    val GradientAccentSecondary = Color(0xFF10B981)
+    val GradientAccentHorizon = Color(0xFF38BDF8)
 }
 
 object NightRedPalette {
@@ -64,6 +74,16 @@ object NightRedPalette {
 
     val TextPrimary = Color(0xFFEF9A9A)
     val TextSecondary = Color(0xFFE57373)
+
+    // Strictly red-only scotopic gradient stops (zero green/blue channels, rich velvet crimson)
+    val GradientTop = Color(0xFF420000)
+    val GradientMid = Color(0xFF230000)
+    val GradientBottom = Color(0xFF0A0000)
+    val GradientEverydayTop = Color(0xFF3A0000)
+    val GradientSosTop = Color(0xFF560000)
+    val GradientAccentPrimary = Color(0xFFE00000)
+    val GradientAccentSecondary = Color(0xFFA80000)
+    val GradientAccentHorizon = Color(0xFFC80000)
 }
 
 @Immutable
@@ -88,6 +108,14 @@ data class AegisExtendedColors(
     val warningTint: Color,
     val textPrimary: Color,
     val textSecondary: Color,
+    val gradientTop: Color,
+    val gradientMid: Color,
+    val gradientBottom: Color,
+    val gradientEverydayTop: Color,
+    val gradientSosTop: Color,
+    val gradientAccentPrimary: Color,
+    val gradientAccentSecondary: Color,
+    val gradientAccentHorizon: Color,
 )
 
 val TacticalDarkExtendedColors = AegisExtendedColors(
@@ -111,6 +139,14 @@ val TacticalDarkExtendedColors = AegisExtendedColors(
     warningTint = TacticalDarkPalette.WarningTint,
     textPrimary = TacticalDarkPalette.TextPrimary,
     textSecondary = TacticalDarkPalette.TextSecondary,
+    gradientTop = TacticalDarkPalette.GradientTop,
+    gradientMid = TacticalDarkPalette.GradientMid,
+    gradientBottom = TacticalDarkPalette.GradientBottom,
+    gradientEverydayTop = TacticalDarkPalette.GradientEverydayTop,
+    gradientSosTop = TacticalDarkPalette.GradientSosTop,
+    gradientAccentPrimary = TacticalDarkPalette.GradientAccentPrimary,
+    gradientAccentSecondary = TacticalDarkPalette.GradientAccentSecondary,
+    gradientAccentHorizon = TacticalDarkPalette.GradientAccentHorizon,
 )
 
 val NightRedExtendedColors = AegisExtendedColors(
@@ -134,4 +170,12 @@ val NightRedExtendedColors = AegisExtendedColors(
     warningTint = NightRedPalette.WarningTint,
     textPrimary = NightRedPalette.TextPrimary,
     textSecondary = NightRedPalette.TextSecondary,
+    gradientTop = NightRedPalette.GradientTop,
+    gradientMid = NightRedPalette.GradientMid,
+    gradientBottom = NightRedPalette.GradientBottom,
+    gradientEverydayTop = NightRedPalette.GradientEverydayTop,
+    gradientSosTop = NightRedPalette.GradientSosTop,
+    gradientAccentPrimary = NightRedPalette.GradientAccentPrimary,
+    gradientAccentSecondary = NightRedPalette.GradientAccentSecondary,
+    gradientAccentHorizon = NightRedPalette.GradientAccentHorizon,
 )

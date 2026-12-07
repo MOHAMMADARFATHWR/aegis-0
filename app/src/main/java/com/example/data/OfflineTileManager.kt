@@ -713,6 +713,9 @@ class OfflineTileManager private constructor(context: Context) {
     }
 
     private fun getOfflineManagerOrNull(): OfflineManager? {
+        if (!com.example.agent.DeviceCapabilityInspector.hasHardwareRenderNode()) {
+            return null
+        }
         return runCatching {
             OsmTileHttpConfig.ensureConfigured(appContext)
             OfflineManager.getInstance(appContext)

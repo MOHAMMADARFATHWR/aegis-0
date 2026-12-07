@@ -42,6 +42,71 @@ class AegisLocalizationTest {
     }
 
     @Test
+    fun `all 10 languages localize settings, command, nav, mesh, and intel UI strings`() {
+        val en = AegisStringCatalog.forLanguage(AegisLanguage.EN)
+
+        AegisLanguage.entries.forEach { lang ->
+            val s = AegisStringCatalog.forLanguage(lang)
+            val criticalFields = listOf(
+                s.systemConfigKicker,
+                s.settingsTitle,
+                s.sectionOperatingProfile,
+                s.sectionUnitsNavLocalization,
+                s.sectionOpticsPower,
+                s.sectionOfflinePacksAi,
+                s.sectionSecurityVault,
+                s.measurementUnitsTitle,
+                s.coordinateFormatTitle,
+                s.nightRedTitle,
+                s.aiAssistantTitle,
+                s.screenShieldTitle,
+                s.vaultPinTitle,
+                s.panicWipeButton,
+                s.commandInputHint,
+                s.navSearchPoiHint,
+                s.meshComposerHint,
+                s.intelTabRfScanner,
+                s.intelTabVault,
+                s.intelTabFieldTools,
+                s.telemetryCompass,
+                s.telemetryPosition,
+                s.telemetryAltitude,
+                s.telemetryBarometer,
+            )
+            criticalFields.forEach { value ->
+                assertTrue("Expected non-blank localized string for ${lang.code}", value.isNotBlank())
+            }
+
+            if (lang != AegisLanguage.EN) {
+                assertTrue(
+                    "Expected ${lang.code} settingsTitle to be translated",
+                    s.settingsTitle != en.settingsTitle,
+                )
+                assertTrue(
+                    "Expected ${lang.code} sectionOperatingProfile to be translated",
+                    s.sectionOperatingProfile != en.sectionOperatingProfile,
+                )
+                assertTrue(
+                    "Expected ${lang.code} measurementUnitsTitle to be translated",
+                    s.measurementUnitsTitle != en.measurementUnitsTitle,
+                )
+                assertTrue(
+                    "Expected ${lang.code} nightRedTitle to be translated",
+                    s.nightRedTitle != en.nightRedTitle,
+                )
+                assertTrue(
+                    "Expected ${lang.code} navSearchPoiHint to be translated",
+                    s.navSearchPoiHint != en.navSearchPoiHint,
+                )
+                assertTrue(
+                    "Expected ${lang.code} meshComposerHint to be translated",
+                    s.meshComposerHint != en.meshComposerHint,
+                )
+            }
+        }
+    }
+
+    @Test
     fun `EmergencyInstructionGuard blocks unreviewed emergency instruction translations and permits human-reviewed ones`() {
         val canonicalTourniquetStep =
             "Apply CoTCCC limb tourniquet 2-3 inches proximal to the bleeding site; tighten windlass until bright red bleeding stops."

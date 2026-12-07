@@ -609,6 +609,7 @@ private fun TrustedCircleInviteDialog(
     var inviteUriInput by remember { mutableStateOf("") }
     var customNameInput by remember { mutableStateOf("") }
     var selectedRole by remember { mutableStateOf("Family") }
+    var showQrScanner by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -654,57 +655,85 @@ private fun TrustedCircleInviteDialog(
                     }
                 }
 
-                Text(
-                    text = "2. Import a contact's invite URI (aegis0://invite?... or aegis0://peer?...):",
-                    style = type.log.copy(fontWeight = FontWeight.Bold),
-                    color = colors.textPrimary,
-                )
-                OutlinedTextField(
-                    value = inviteUriInput,
-                    onValueChange = { inviteUriInput = it },
-                    label = { Text("Paste aegis0://invite URI") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("trusted_circle_invite_uri_input"),
-                )
-                OutlinedTextField(
-                    value = customNameInput,
-                    onValueChange = { customNameInput = it.take(36) },
-                    label = { Text("Contact Name (optional)") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("trusted_circle_invite_name_input"),
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    listOf("Family", "Partner", "Team", "Medic").forEach { role ->
-                        SmallOptionChip(
-                            label = role,
-                            selected = selectedRole == role,
-                            onClick = { selectedRole = role },
-                            tag = "trusted_circle_role_$role",
+                    Text(
+                        text = "2. Scan QR or import contact's invite URI:",
+                        style = type.log.copy(fontWeight = FontWeight.Bold),
+                        color = colors.textPrimary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        onClick = { showQrScanner = !showQrScanner },
+                        modifier = Modifier.testTag("trusted_circle_scan_qr_button"),
+                    ) {
+                        Text(
+                            text = if (showQrScanner) "Use URI Form" else "Scan Friend QR",
+                            style = type.log.copy(fontWeight = FontWeight.Bold),
+                            color = colors.secondary,
                         )
+                    }
+                }
+
+                if (showQrScanner) {
+                    AegisQrScannerPanel(
+                        onFriendVerifiedAndAdded = { uri, customName, role ->
+                            onImportInvite(uri, customName, role)
+                        },
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = inviteUriInput,
+                        onValueChange = { inviteUriInput = it },
+                        label = { Text("Paste aegis0://invite URI") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("trusted_circle_invite_uri_input"),
+                    )
+                    OutlinedTextField(
+                        value = customNameInput,
+                        onValueChange = { customNameInput = it.take(36) },
+                        label = { Text("Contact Name (optional)") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("trusted_circle_invite_name_input"),
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        listOf("Family", "Partner", "Team", "Medic").forEach { role ->
+                            SmallOptionChip(
+                                label = role,
+                                selected = selectedRole == role,
+                                onClick = { selectedRole = role },
+                                tag = "trusted_circle_role_$role",
+                            )
+                        }
                     }
                 }
             }
         },
         confirmButton = {
-            Button(
-                onClick = {
-                    onImportInvite(
-                        inviteUriInput.trim(),
-                        customNameInput.trim().takeIf { it.isNotBlank() },
-                        selectedRole,
-                    )
-                },
-                enabled = inviteUriInput.trim().startsWith("aegis0://"),
-                modifier = Modifier.testTag("trusted_circle_import_invite_button"),
-            ) {
-                Text("Add to Trusted Circle")
+            if (!showQrScanner) {
+                Button(
+                    onClick = {
+                        onImportInvite(
+                            inviteUriInput.trim(),
+                            customNameInput.trim().takeIf { it.isNotBlank() },
+                            selectedRole,
+                        )
+                    },
+                    enabled = inviteUriInput.trim().startsWith("aegis0://"),
+                    modifier = Modifier.testTag("trusted_circle_import_invite_button"),
+                ) {
+                    Text("Add to Trusted Circle")
+                }
             }
         },
         dismissButton = {

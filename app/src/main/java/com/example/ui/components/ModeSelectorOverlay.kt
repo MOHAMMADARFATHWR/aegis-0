@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.state.AppOperatingMode
+import com.example.ui.theme.AegisGradients
 import com.example.ui.theme.AegisShapes
 import com.example.ui.theme.AegisTheme
 
@@ -62,6 +63,7 @@ fun ModeSelectorOverlay(
 ) {
     val colors = AegisTheme.colors
     val type = AegisTheme.typography
+    val strings = AegisTheme.strings
     var selectedMode by remember(initialMode) { mutableStateOf(initialMode) }
 
     Box(
@@ -74,18 +76,14 @@ fun ModeSelectorOverlay(
             .testTag("mode_selector_overlay"),
         contentAlignment = Alignment.Center,
     ) {
-        AegisBackdrop()
+        AegisBackdrop(operatingMode = selectedMode)
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 540.dp)
                 .clip(AegisShapes.CardHero)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(colors.surfaceContainerHigh, colors.surfaceContainerLow),
-                    ),
-                )
+                .background(AegisGradients.elevatedCard(colors))
                 .border(AegisShapes.BorderWidth, colors.outlineHighlight, AegisShapes.CardHero)
                 .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -117,12 +115,12 @@ fun ModeSelectorOverlay(
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "AEGIS-0  •  CHOOSE OPERATING PROFILE",
+                            text = strings.modeOverlayKicker,
                             style = type.log.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp),
                             color = colors.primary,
                         )
                         Text(
-                            text = "How will you use AEGIS-0 today?",
+                            text = strings.modeOverlayHeading,
                             style = type.heading,
                             color = colors.textPrimary,
                         )
@@ -130,36 +128,34 @@ fun ModeSelectorOverlay(
                 }
 
                 Text(
-                    text = "Switch between Everyday Mode and Field Mode anytime from the top status bar or Settings without losing maps, waypoints, contacts, or AI models.",
+                    text = strings.modeOverlayDesc,
                     style = type.label,
                     color = colors.textSecondary,
                 )
 
                 ModeOptionCard(
-                    mode = AppOperatingMode.EVERYDAY,
+                    title = strings.everydayModeTitle,
                     icon = Icons.Filled.Explore,
                     accent = colors.secondary,
                     selected = selectedMode == AppOperatingMode.EVERYDAY,
-                    tagline = "NAVIGATION • TRIP SAFETY • SOS • OFFLINE ASSISTANT",
+                    tagline = strings.everydayBadge,
                     bullets = listOf(
-                        "Clean offline maps, walking routes, and nearby water/hospital search",
-                        "Quick SOS emergency alerts, check-in timers, and first-aid guides",
-                        "On-device Gemma assistant for travel, safety, and translation",
+                        strings.everydayModeSubtitle,
+                        strings.commandHeroDescEveryday,
                     ),
                     testTag = "mode_card_everyday",
                     onClick = { selectedMode = AppOperatingMode.EVERYDAY },
                 )
 
                 ModeOptionCard(
-                    mode = AppOperatingMode.FIELD,
+                    title = strings.fieldModeTitle,
                     icon = Icons.Filled.Terminal,
                     accent = colors.primary,
                     selected = selectedMode == AppOperatingMode.FIELD,
-                    tagline = "TACTICAL HUD • COMPASS • DTN MESH • RF OSINT • MORSE",
+                    tagline = strings.fieldBadge,
                     bullets = listOf(
-                        "Full GNSS/barometric telemetry bento, WMM true-north compass & GPX tracks",
-                        "Ed25519 BLE/Nearby multi-hop mesh radar, SAS verification & range ping",
-                        "Passive RF spectrum awareness, ITU optical Morse, and Duress Vault",
+                        strings.fieldModeSubtitle,
+                        strings.commandHeroDescField,
                     ),
                     testTag = "mode_card_field",
                     onClick = { selectedMode = AppOperatingMode.FIELD },
@@ -178,8 +174,9 @@ fun ModeSelectorOverlay(
                     .defaultMinSize(minHeight = 52.dp)
                     .testTag("mode_confirm_button"),
             ) {
+                val chosenTitle = if (selectedMode == AppOperatingMode.EVERYDAY) strings.everydayModeTitle else strings.fieldModeTitle
                 Text(
-                    text = "Continue in ${selectedMode.title}",
+                    text = "${strings.modeContinuePrefix} $chosenTitle",
                     style = type.body.copy(fontWeight = FontWeight.Bold),
                 )
             }
@@ -189,7 +186,7 @@ fun ModeSelectorOverlay(
 
 @Composable
 private fun ModeOptionCard(
-    mode: AppOperatingMode,
+    title: String,
     icon: ImageVector,
     accent: Color,
     selected: Boolean,
@@ -207,7 +204,7 @@ private fun ModeOptionCard(
             .fillMaxWidth()
             .clip(shape)
             .background(
-                if (selected) accent.copy(alpha = 0.14f) else colors.surfaceContainerHigh,
+                if (selected) AegisGradients.selectedTile(colors, accent) else AegisGradients.rowSurface(colors),
             )
             .border(
                 width = if (selected) 1.5.dp else AegisShapes.BorderWidth,
@@ -244,7 +241,7 @@ private fun ModeOptionCard(
                 }
                 Column {
                     Text(
-                        text = mode.title,
+                        text = title,
                         style = type.body.copy(fontWeight = FontWeight.Bold),
                         color = colors.textPrimary,
                     )

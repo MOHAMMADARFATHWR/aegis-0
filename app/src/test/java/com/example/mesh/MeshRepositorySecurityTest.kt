@@ -144,4 +144,54 @@ class MeshRepositorySecurityTest {
         org.junit.Assert.assertEquals(AlertReceiptStatus.VERIFIED_ACK_RECEIVED, verifiedContact.lastAlertStatus)
         assertTrue(verifiedContact.lastAlertStatus.isConfirmedReceived)
     }
+
+    @Test
+    fun `Friend QR ID encodes and decodes across standard RGB, Night-Red, and CameraX YUV luminance and registers verified peer`() = runBlocking {
+        val friendCrypto = MeshCrypto.createEphemeral()
+        val localRepo = MeshRepository(MeshCrypto.createEphemeral(), db = null)
+
+        // 1. Friend generates their Mesh QR ID payload
+        val friendQrPayload = friendCrypto.identity.qrSharePayload()
+
+        // 2. Render to standard QR pixels and decode with AegisQrDecoder
+        val (stdPixels, stdDim) = com.example.ui.components.AegisQrDecoder.renderQrToRgbPixels(
+            payload = friendQrPayload,
+            sizePx = 420,
+            nightRed = false,
+        )
+        val decodedStd = com.example.ui.components.AegisQrDecoder.decodeRgbPixels(stdPixels, stdDim, stdDim).getOrThrow()
+        org.junit.Assert.assertEquals(friendQrPayload, decodedStd)
+
+        // 3. Render to Night-Red QR pixels and decode with AegisQrDecoder
+        val (nightPixels, nightDim) = com.example.ui.components.AegisQrDecoder.renderQrToRgbPixels(
+            payload = friendQrPayload,
+            sizePx = 420,
+            nightRed = true,
+        )
+        val decodedNight = com.example.ui.components.AegisQrDecoder.decodeRgbPixels(nightPixels, nightDim, nightDim).getOrThrow()
+        org.junit.Assert.assertEquals(friendQrPayload, decodedNight)
+
+        // 4. Simulate CameraX YUV_420_888 luminance plane and decode with AegisQrDecoder.decodeYuvLuminance
+        val yPlane = ByteArray(stdPixels.size) { idx ->
+            val rgb = stdPixels[idx]
+            val r = (rgb shr 16) and 0xFF
+            ((r * 77 + ((rgb shr 8 and 0xFF) * 150) + ((rgb and 0xFF) * 29)) shr 8).toByte()
+        }
+        val decodedYuv = com.example.ui.components.AegisQrDecoder.decodeYuvLuminance(yPlane, stdDim, stdDim)
+        org.junit.Assert.assertEquals(friendQrPayload, decodedYuv)
+
+        // 5. Parse scanned QR payload and register friend's Ed25519 + X25519 keys into MeshRepository
+        val scannedFriend = TrustedCircleInviteCodec.parseInviteUri(
+            rawInvite = decodedStd,
+            overrideName = "Kiran Friend",
+            overrideRole = "Team",
+        ).getOrThrow()
+        localRepo.registerTrustedContactKeys(scannedFriend)
+
+        val registeredPeer = localRepo.livePeers.value.first { it.peerId == friendCrypto.identity.nodeIdHex }
+        assertTrue(registeredPeer.verified)
+        org.junit.Assert.assertEquals("Kiran Friend", registeredPeer.displayName)
+        org.junit.Assert.assertEquals(friendCrypto.identity.xPubHex, localRepo.getCachedX25519PubHex(registeredPeer.peerId))
+    }
 }
+

@@ -72,6 +72,7 @@ import com.example.ui.state.AegisCommandViewModel
 import com.example.ui.state.AegisDestination
 import com.example.ui.state.AegisShellState
 import com.example.ui.state.AppOperatingMode
+import com.example.ui.theme.AegisGradients
 import com.example.ui.theme.AegisShapes
 import com.example.ui.theme.AegisTheme
 
@@ -323,7 +324,10 @@ fun AegisShellContent(
         val useSideRail = maxWidth >= 680.dp
         val bottomDockVisible = !useSideRail && state.dockVisible
 
-        AegisBackdrop()
+        AegisBackdrop(
+            operatingMode = state.appOperatingMode,
+            isSosArmed = state.isSosArmed,
+        )
 
         Column(modifier = Modifier.fillMaxSize()) {
             GlobalStatusStrip(
@@ -583,6 +587,7 @@ private fun PinLockOverlay(
 ) {
     val colors = AegisTheme.colors
     val type = AegisTheme.typography
+    val strings = AegisTheme.strings
     var pinInput by remember { mutableStateOf("") }
 
     Box(
@@ -606,11 +611,7 @@ private fun PinLockOverlay(
                 .fillMaxWidth()
                 .widthIn(max = 420.dp)
                 .clip(AegisShapes.CardHero)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(colors.surfaceContainerHigh, colors.surfaceContainerLow),
-                    ),
-                )
+                .background(AegisGradients.elevatedCard(colors))
                 .border(AegisShapes.BorderWidth, colors.outlineHighlight, AegisShapes.CardHero)
                 .padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -626,25 +627,25 @@ private fun PinLockOverlay(
             ) {
                 Icon(
                     imageVector = Icons.Default.Lock,
-                    contentDescription = "AEGIS-0 locked",
+                    contentDescription = strings.pinLockTitle,
                     tint = colors.primary,
                     modifier = Modifier.size(26.dp),
                 )
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "ENCRYPTED FIELD VAULT",
+                    text = strings.pinLockKicker,
                     style = type.log.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp),
                     color = colors.primary,
                 )
                 Text(
-                    text = "AEGIS-0 Locked",
+                    text = strings.pinLockTitle,
                     style = type.heading,
                     color = colors.textPrimary,
                 )
             }
             Text(
-                text = "Enter your tactical PIN to unlock local maps, mesh logs, and encrypted waypoints.",
+                text = strings.pinLockDesc,
                 style = type.label,
                 color = colors.textSecondary,
             )
@@ -655,7 +656,7 @@ private fun PinLockOverlay(
                         pinInput = next
                     }
                 },
-                label = { Text("Tactical PIN") },
+                label = { Text(strings.pinLockLabel) },
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
@@ -685,7 +686,7 @@ private fun PinLockOverlay(
                     .testTag("pin_unlock_button"),
             ) {
                 Text(
-                    text = "Unlock Vault",
+                    text = strings.pinUnlockButton,
                     style = type.body.copy(fontWeight = FontWeight.Bold),
                 )
             }

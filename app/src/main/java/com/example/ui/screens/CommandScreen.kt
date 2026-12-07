@@ -145,6 +145,7 @@ fun CommandScreen(
 ) {
     val colors = AegisTheme.colors
     val type = AegisTheme.typography
+    val strings = AegisTheme.strings
     val context = LocalContext.current
     val listState = rememberLazyListState()
 
@@ -251,12 +252,12 @@ fun CommandScreen(
                 val isEveryday = state.appOperatingMode == AppOperatingMode.EVERYDAY
                 Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text(
-                        text = if (isEveryday) "AEGIS-0  •  EVERYDAY OFFLINE COMPANION" else "AEGIS-0  •  AUTONOMOUS FIELD AI",
+                        text = if (isEveryday) strings.commandHeaderKickerEveryday else strings.commandHeaderKickerField,
                         style = type.log.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp),
                         color = if (isEveryday) colors.secondary else colors.primary,
                     )
                     Text(
-                        text = if (isEveryday) "Offline Safety Assistant" else "Command",
+                        text = if (isEveryday) strings.commandHeaderTitleEveryday else strings.navCommandField,
                         style = type.heading,
                         color = colors.textPrimary,
                     )
@@ -284,7 +285,7 @@ fun CommandScreen(
                             .background(if (aiReady) colors.secondary else colors.primary),
                     )
                     Text(
-                        text = if (aiReady) "GEMMA READY" else "OFFLINE TOOLS",
+                        text = if (aiReady) strings.gemmaReadyBadge else strings.offlineToolsBadge,
                         style = type.log.copy(fontWeight = FontWeight.Bold),
                         color = if (aiReady) colors.secondary else colors.textSecondary,
                     )
@@ -316,13 +317,13 @@ fun CommandScreen(
                     ) {
                         Icon(Icons.Filled.NightsStay, contentDescription = null, tint = colors.primary, modifier = Modifier.size(16.dp))
                         Text(
-                            "Low light (<5 lux). Enable Night-Red?",
+                            strings.lowLightPrompt,
                             style = type.label,
                             color = colors.textPrimary,
                             modifier = Modifier.weight(1f),
                         )
                         Text(
-                            "Enable",
+                            strings.actionEnable,
                             style = type.label.copy(fontWeight = FontWeight.Bold),
                             color = colors.primary,
                             modifier = Modifier
@@ -332,7 +333,7 @@ fun CommandScreen(
                                 .testTag("enable_night_red_suggestion"),
                         )
                         IconButton(onClick = onDismissNightRedSuggestion, modifier = Modifier.size(48.dp)) {
-                            Icon(Icons.Filled.Close, contentDescription = "Dismiss low light prompt", tint = colors.textSecondary, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Filled.Close, contentDescription = strings.actionClose, tint = colors.textSecondary, modifier = Modifier.size(16.dp))
                         }
                     }
                 }
@@ -362,7 +363,7 @@ fun CommandScreen(
                         )
                         if (isError) {
                             Text(
-                                text = "Setup",
+                                text = strings.actionSetup,
                                 style = type.label.copy(fontWeight = FontWeight.Bold),
                                 color = colors.primary,
                                 modifier = Modifier
@@ -388,7 +389,7 @@ fun CommandScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = stringResource(id = R.string.safety_disclaimer),
+                            text = strings.safetyDisclaimer,
                             style = type.log,
                             color = colors.textSecondary,
                             modifier = Modifier.weight(1f),
@@ -509,6 +510,18 @@ fun CommandScreen(
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
                 activeChips.forEach { chip ->
+                    val localizedChipLabel = when (chip.label) {
+                        "Find Water" -> strings.chipFindWater
+                        "SOS Draft" -> strings.chipSosDraft
+                        "ID Plant/Wound" -> strings.chipIdPlantWound
+                        "RF Sweep" -> strings.chipRfSweep
+                        "Check-in" -> strings.chipCheckIn
+                        "Nearby Help" -> strings.chipNearbyHelp
+                        "Share Location" -> strings.chipShareLocation
+                        "First-Aid Guide" -> strings.chipFirstAid
+                        "Weather & Baro" -> strings.chipWeatherBaro
+                        else -> chip.label
+                    }
                     Box(
                         modifier = Modifier
                             .defaultMinSize(minHeight = 48.dp)
@@ -521,7 +534,7 @@ fun CommandScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = chip.label,
+                            text = localizedChipLabel,
                             style = type.label.copy(fontWeight = FontWeight.SemiBold),
                             color = colors.textPrimary,
                         )
@@ -643,7 +656,7 @@ fun CommandScreen(
                 ) {
                     if (state.composerText.isEmpty()) {
                         Text(
-                            text = stringResource(id = R.string.command_input_hint),
+                            text = strings.commandInputHint,
                             style = type.body,
                             color = colors.textSecondary,
                         )
@@ -683,6 +696,7 @@ private fun CommandHeroEmptyCard(
 ) {
     val colors = AegisTheme.colors
     val type = AegisTheme.typography
+    val strings = AegisTheme.strings
     val isEveryday = operatingMode == AppOperatingMode.EVERYDAY
 
     Box(
@@ -712,9 +726,9 @@ private fun CommandHeroEmptyCard(
                     ColorMatrix(
                         floatArrayOf(
                             0.55f, 0f, 0f, 0f, 0f,
-                            0f, 0.08f, 0f, 0f, 0f,
-                            0f, 0f, 0.08f, 0f, 0f,
-                            0f, 0f, 0f, 0.65f, 0f,
+                            0f, 0.0f, 0f, 0f, 0f,
+                            0f, 0f, 0.0f, 0f, 0f,
+                            0f, 0f, 0f, 0.68f, 0f,
                         ),
                     ),
                 )
@@ -729,11 +743,9 @@ private fun CommandHeroEmptyCard(
                 .matchParentSize()
                 .background(
                     Brush.horizontalGradient(
-                        listOf(
-                            colors.surfaceBase.copy(alpha = 0.92f),
-                            colors.surfaceBase.copy(alpha = 0.72f),
-                            colors.surfaceBase.copy(alpha = 0.25f),
-                        ),
+                        0.0f to colors.gradientMid.copy(alpha = 0.90f),
+                        0.55f to colors.gradientTop.copy(alpha = 0.72f),
+                        1.0f to colors.surfaceBase.copy(alpha = 0.28f),
                     ),
                 ),
         )
@@ -763,23 +775,23 @@ private fun CommandHeroEmptyCard(
                     modifier = Modifier.size(13.dp),
                 )
                 Text(
-                    text = if (isEveryday) "EVERYDAY OFFLINE SAFETY & TRAVEL" else "ZERO-INTERNET COMMAND READY",
+                    text = if (isEveryday) strings.commandHeroBadgeEveryday else strings.commandHeroBadgeField,
                     style = type.log.copy(fontWeight = FontWeight.Bold),
                     color = if (isEveryday) colors.secondary else colors.primary,
                 )
             }
 
             Text(
-                text = if (isEveryday) "Offline Travel, Safety & First-Aid" else "Local AI + Live Hardware Tools",
+                text = if (isEveryday) strings.commandHeroTitleEveryday else strings.commandHeroTitleField,
                 style = type.heading,
                 color = colors.textPrimary,
             )
 
             Text(
                 text = if (isEveryday) {
-                    "Find nearby water, hospitals, and shelters, draft safety check-ins, or look up first-aid steps completely offline."
+                    strings.commandHeroDescEveryday
                 } else {
-                    "Query offline water sources, compass bearings, survival manuals, or mesh SOS drafts. Every sensor call appears inline."
+                    strings.commandHeroDescField
                 },
                 style = type.body,
                 color = colors.textSecondary,
@@ -798,7 +810,7 @@ private fun CommandHeroEmptyCard(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        "Open Offline Provisioning Checklist",
+                        strings.openProvisioningButton,
                         style = type.label.copy(fontWeight = FontWeight.Bold),
                         color = colors.onPrimary,
                     )

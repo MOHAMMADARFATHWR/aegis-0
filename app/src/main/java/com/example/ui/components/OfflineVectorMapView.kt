@@ -48,15 +48,21 @@ import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapLibreMapOptions
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
+import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.FillLayer
 import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.layers.PropertyFactory.circleColor
 import org.maplibre.android.style.layers.PropertyFactory.circleRadius
 import org.maplibre.android.style.layers.PropertyFactory.circleStrokeColor
 import org.maplibre.android.style.layers.PropertyFactory.circleStrokeWidth
 import org.maplibre.android.style.layers.PropertyFactory.fillColor
 import org.maplibre.android.style.layers.PropertyFactory.fillOpacity
+import org.maplibre.android.style.layers.PropertyFactory.iconAllowOverlap
+import org.maplibre.android.style.layers.PropertyFactory.iconIgnorePlacement
+import org.maplibre.android.style.layers.PropertyFactory.iconImage
+import org.maplibre.android.style.layers.PropertyFactory.iconSize
 import org.maplibre.android.style.layers.PropertyFactory.lineColor
 import org.maplibre.android.style.layers.PropertyFactory.lineDasharray
 import org.maplibre.android.style.layers.PropertyFactory.lineWidth
@@ -216,7 +222,12 @@ object OfflineMapGeoJsonBuilder {
             if (wp.lat in -90.0..90.0 && wp.lon in -180.0..180.0) {
                 features.put(
                     pointFeature(wp.lon, wp.lat).apply {
-                        put("properties", JSONObject().put("name", wp.name))
+                        put(
+                            "properties",
+                            JSONObject()
+                                .put("name", wp.name)
+                                .put("iconId", MapResourceCategory.WAYPOINT.mapLibreIconId),
+                        )
                     },
                 )
             }
@@ -228,13 +239,15 @@ object OfflineMapGeoJsonBuilder {
         val features = JSONArray()
         pois.forEach { poi ->
             if (poi.lat in -90.0..90.0 && poi.lon in -180.0..180.0) {
+                val category = MapResourceCategory.fromRawCategory(poi.category)
                 features.put(
                     pointFeature(poi.lon, poi.lat).apply {
                         put(
                             "properties",
                             JSONObject()
                                 .put("name", poi.name)
-                                .put("category", poi.category),
+                                .put("category", poi.category)
+                                .put("iconId", category.mapLibreIconId),
                         )
                     },
                 )
@@ -275,7 +288,13 @@ object OfflineMapGeoJsonBuilder {
             val lon = report.longitude ?: return@forEach
             if (lat !in -90.0..90.0 || lon !in -180.0..180.0) return@forEach
             features.put(pointFeature(lon, lat).apply {
-                put("properties", JSONObject().put("kind", report.kind.wire).put("severity", report.severity.wire))
+                put(
+                    "properties",
+                    JSONObject()
+                        .put("kind", report.kind.wire)
+                        .put("severity", report.severity.wire)
+                        .put("iconId", MapResourceCategory.HAZARD.mapLibreIconId),
+                )
             })
         }
         return featureCollection(features)
@@ -488,9 +507,13 @@ fun OfflineVectorMapView(
         }.getOrDefault(true)
     }
 
-    val mapLibreReady = remember(context, gles3Supported) {
-        if (!gles3Supported) {
-            mapInitError = "OpenGL ES 3.0 unavailable; switched to tactical compass grid."
+    val renderNodeAvailable = remember {
+        com.example.agent.DeviceCapabilityInspector.hasHardwareRenderNode()
+    }
+
+    val mapLibreReady = remember(context, gles3Supported, renderNodeAvailable) {
+        if (!gles3Supported || !renderNodeAvailable) {
+            mapInitError = "Hardware GPU render node unavailable; switched to tactical compass grid."
             false
         } else {
             runCatching {
@@ -881,15 +904,22 @@ private fun applyNavigationOverlays(
 ) {
     val palette = OfflineMapGeoJsonBuilder.overlayColors(nightRedMode)
 
-    upsertCircleOverlay(
+    // Register distinct per-category marker bitmaps into the active MapLibre style
+    MapResourceCategory.entries.forEach { category ->
+        runCatching {
+            style.addImage(
+                category.mapLibreIconId,
+                MapLibreResourceBitmapFactory.createMarkerBitmap(category, nightRedMode),
+            )
+        }
+    }
+
+    upsertSymbolOverlay(
         style = style,
         sourceId = OfflineMapGeoJsonBuilder.SRC_HAZARDS,
         layerId = OfflineMapGeoJsonBuilder.LAYER_HAZARDS,
         geoJson = OfflineMapGeoJsonBuilder.buildHazardsGeoJson(fieldHazards),
-        fillHex = if (nightRedMode) "#FF5252" else "#F43F5E",
-        radiusPx = 8f,
-        strokeHex = palette.userHaloHex,
-        strokeWidthPx = 2f,
+        iconScale = 0.72f,
     )
 
     upsertLineOverlay(
@@ -916,26 +946,20 @@ private fun applyNavigationOverlays(
         dashed = true,
     )
 
-    upsertCircleOverlay(
+    upsertSymbolOverlay(
         style = style,
         sourceId = OfflineMapGeoJsonBuilder.SRC_POIS,
         layerId = OfflineMapGeoJsonBuilder.LAYER_POIS,
         geoJson = OfflineMapGeoJsonBuilder.buildPoisGeoJson(nearbyPois),
-        fillHex = palette.poiFillHex,
-        radiusPx = 5f,
-        strokeHex = palette.userHaloHex,
-        strokeWidthPx = 1f,
+        iconScale = 0.68f,
     )
 
-    upsertCircleOverlay(
+    upsertSymbolOverlay(
         style = style,
         sourceId = OfflineMapGeoJsonBuilder.SRC_WAYPOINTS,
         layerId = OfflineMapGeoJsonBuilder.LAYER_WAYPOINTS,
         geoJson = OfflineMapGeoJsonBuilder.buildWaypointsGeoJson(waypoints),
-        fillHex = palette.waypointFillHex,
-        radiusPx = 6f,
-        strokeHex = palette.userHaloHex,
-        strokeWidthPx = 1.5f,
+        iconScale = 0.72f,
     )
 
     upsertLineOverlay(
@@ -1022,6 +1046,32 @@ private fun upsertFillOverlay(
             FillLayer(layerId, sourceId).withProperties(
                 fillColor(fillHex),
                 fillOpacity(opacity),
+            ),
+        )
+    }
+}
+
+private fun upsertSymbolOverlay(
+    style: Style,
+    sourceId: String,
+    layerId: String,
+    geoJson: String,
+    iconScale: Float,
+) {
+    val existing = style.getSourceAs<GeoJsonSource>(sourceId)
+    if (existing != null) {
+        existing.setGeoJson(geoJson)
+        (style.getLayer(layerId) as? SymbolLayer)?.setProperties(
+            iconSize(iconScale),
+        )
+    } else {
+        style.addSource(GeoJsonSource(sourceId, geoJson))
+        style.addLayer(
+            SymbolLayer(layerId, sourceId).withProperties(
+                iconImage(Expression.get("iconId")),
+                iconSize(iconScale),
+                iconAllowOverlap(true),
+                iconIgnorePlacement(true),
             ),
         )
     }

@@ -119,6 +119,7 @@ import com.example.hal.MorseEncoder
 import com.example.hal.SolarTimesResult
 import com.example.i18n.EmergencyInstructionGuard
 import com.example.ui.components.FloatingDockReservedHeight
+import com.example.ui.theme.AegisGradients
 import com.example.ui.theme.AegisShapes
 import com.example.ui.theme.AegisTheme
 import kotlinx.coroutines.delay
@@ -195,6 +196,7 @@ fun IntelScreen(
 
     val colors = AegisTheme.colors
     val type = AegisTheme.typography
+    val strings = AegisTheme.strings
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(
@@ -213,13 +215,18 @@ fun IntelScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(AegisShapes.Capsule)
-                    .background(colors.surfaceContainerLow)
+                    .background(AegisGradients.sectionCard(colors))
                     .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.Capsule)
                     .padding(3.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 IntelSubTab.entries.forEach { tab ->
                     val selected = intelState.selectedTab == tab
+                    val localizedTabLabel = when (tab) {
+                        IntelSubTab.RF_SCANNER -> strings.intelTabRfScanner
+                        IntelSubTab.VAULT -> strings.intelTabVault
+                        IntelSubTab.FIELD_TOOLS -> strings.intelTabFieldTools
+                    }
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -236,7 +243,7 @@ fun IntelScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = tab.label,
+                            text = localizedTabLabel,
                             style = type.log.copy(fontWeight = FontWeight.Bold),
                             color = if (selected) colors.primary else colors.textSecondary,
                             maxLines = 1,
@@ -441,16 +448,13 @@ private fun RfScannerTabContent(
     }
 
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val strings = AegisTheme.strings
         // Honest Platform Caveat & Legal Notice
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(AegisShapes.BentoTile)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(colors.surfaceElevated, colors.surfaceContainerLow),
-                    ),
-                )
+                .background(AegisGradients.elevatedCard(colors))
                 .border(AegisShapes.BorderWidth, colors.outlineHighlight, AegisShapes.BentoTile)
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -461,13 +465,13 @@ private fun RfScannerTabContent(
             ) {
                 Icon(Icons.Filled.Security, contentDescription = null, tint = colors.primary, modifier = Modifier.size(16.dp))
                 Text(
-                    text = "Situational Awareness Only — Tracking others' devices may be illegal.",
+                    text = strings.intelRfLegalTitle,
                     style = type.log.copy(fontWeight = FontWeight.Bold),
                     color = colors.primary,
                 )
             }
             Text(
-                text = "BLE & Cell are receive-only. Wi-Fi startScan() sends probe requests (throttled 4/2min on Android 9+) and is blocked in RF-Silent mode.",
+                text = strings.intelRfLegalDesc,
                 style = type.log,
                 color = colors.textSecondary,
             )

@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.state.AegisDestination
 import com.example.ui.state.AppOperatingMode
+import com.example.ui.theme.AegisGradients
 import com.example.ui.theme.AegisMotion
 import com.example.ui.theme.AegisShapes
 import com.example.ui.theme.AegisTheme
@@ -96,14 +97,7 @@ fun FloatingNavDock(
                     )
                     .defaultMinSize(minHeight = 68.dp)
                     .clip(AegisShapes.FloatingDock)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                colors.surfaceElevated.copy(alpha = 0.96f),
-                                colors.surfaceContainerLow.copy(alpha = 0.98f),
-                            ),
-                        ),
-                    )
+                    .background(AegisGradients.floatingDock(colors))
                     .border(
                         AegisShapes.BorderWidth,
                         Brush.horizontalGradient(
@@ -223,7 +217,7 @@ fun TacticalNavRail(
         modifier = modifier
             .fillMaxHeight()
             .width(84.dp)
-            .background(colors.surfaceContainerLow)
+            .background(AegisGradients.navRail(colors))
             .border(AegisShapes.BorderWidth, colors.outlineSubtle)
             .navigationBarsPadding()
             .padding(vertical = 16.dp, horizontal = 8.dp)

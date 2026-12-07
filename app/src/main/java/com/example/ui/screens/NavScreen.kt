@@ -104,9 +104,12 @@ import com.example.hal.CoordinateFormat
 import com.example.hal.GeoMath
 import com.example.ui.components.CompassRingOverlay
 import com.example.ui.components.FloatingDockReservedHeight
+import com.example.ui.components.MapResourceCategory
 import com.example.ui.components.OfflineVectorMapView
+import com.example.ui.components.SlippyTileMapView
 import com.example.ui.state.TelemetryMode
 import com.example.ui.state.TelemetrySnapshot
+import com.example.ui.theme.AegisGradients
 import com.example.ui.theme.AegisMotion
 import com.example.ui.theme.AegisShapes
 import com.example.ui.theme.AegisTheme
@@ -220,6 +223,7 @@ fun NavScreen(
 
     val colors = AegisTheme.colors
     val type = AegisTheme.typography
+    val strings = AegisTheme.strings
     val reducedMotion = AegisTheme.reducedMotion
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -325,7 +329,7 @@ fun NavScreen(
             .background(colors.surfaceBase)
             .testTag("nav_screen"),
     ) {
-        // 1. Full-bleed MapLibre PMTiles / Cached-Region canvas OR Compass-only tactical grid fallback
+        // 1. Full-bleed MapLibre PMTiles/Cached-Region canvas OR software-safe interactive OSM SlippyTileMapView
         if (showVectorMap && activeMapStyleJson != null) {
             OfflineVectorMapView(
                 styleJson = activeMapStyleJson,
@@ -357,39 +361,33 @@ fun NavScreen(
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
-            CompassGridFallbackCanvas(
+            SlippyTileMapView(
+                nightRedMode = nightRedMode,
+                allowNetwork = navState.isMapNetworkOnline,
                 userLat = userLat,
                 userLon = userLon,
+                userHeadingDeg = navState.telemetry.headingDeg,
+                rotateMapWithHeading = navState.rotateMapWithHeading,
                 waypoints = navState.waypoints,
                 trackPoints = navState.trackPoints,
                 nearbyPois = navState.nearbyPois,
+                fieldHazards = navState.fieldHazards,
                 activeTarget = navState.activeTarget,
                 walkingRoutePoints = navState.walkingRoute?.points.orEmpty(),
                 routeStart = navState.routeStart,
                 routeEnd = navState.routeEnd,
-                onLongPressDropHere = {
-                    val lat = userLat ?: 0.0
-                    val lon = userLon ?: 0.0
-                    pendingWaypointCoords = lat to lon
-                },
+                followUserLocation = navState.followUserLocation,
+                onFollowUserLocationChanged = onSetFollowUserLocation,
+                recenterTrigger = recenterTrigger,
+                zoomDeltaSequence = zoomDeltaSeq,
+                zoomDeltaAmount = zoomDeltaAmount,
+                focusTargetSequence = navState.focusRegionSeq,
+                focusLat = navState.focusRegionLat,
+                focusLon = navState.focusRegionLon,
+                onCameraCenterChanged = onMapCameraCenterChanged,
+                onMapTapLatLon = if (navState.isPickRoutePointsMode) onPickRoutePoint else null,
+                onLongPressLatLon = { lat, lon -> pendingWaypointCoords = lat to lon },
                 modifier = Modifier.fillMaxSize(),
-            )
-        }
-
-        // 2. Centered Compass Dial in compass-only fallback mode
-        if (!showVectorMap) {
-            CompassRingOverlay(
-                headingDeg = navState.telemetry.headingDeg,
-                trueNorth = navState.trueNorth,
-                declinationDeg = navState.compassDeclinationDeg,
-                declinationUnknown = navState.compassDeclinationUnknown,
-                calibrationNeeded = navState.telemetry.compassCalNeeded,
-                targetBearingDeg = targetMetrics?.second,
-                onToggleTrueMagnetic = onToggleTrueMagnetic,
-                compact = false,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(bottom = 148.dp),
             )
         }
 
@@ -410,7 +408,7 @@ fun NavScreen(
                 val formattedCoord = if (userLat != null && userLon != null) {
                     GeoMath.formatCoordinate(userLat, userLon, navState.coordinateFormat)
                 } else {
-                    "NO GNSS FIX"
+                    strings.telemetryNoFix
                 }
 
                 Row(
@@ -522,9 +520,9 @@ fun NavScreen(
                     }
                 } else if (navState.pmTilesValidation is PmTilesValidation.Invalid) {
                     val pillText = when {
-                        usableCachedCount > 0 -> "OSM Offline • $usableCachedCount area${if (usableCachedCount == 1) "" else "s"}"
-                        navState.isMapNetworkOnline -> "OSM Online • Tap to cache"
-                        else -> "Compass Grid • Cache tiles"
+                        usableCachedCount > 0 -> "${strings.navOsmOfflineLabel} • $usableCachedCount"
+                        navState.isMapNetworkOnline -> strings.navOsmOnlineHint
+                        else -> strings.navCacheTilesHint
                     }
                     Row(
                         modifier = Modifier
@@ -588,36 +586,34 @@ fun NavScreen(
                     }
                 }
 
-                if (activeMapStyleJson != null) {
-                    CompassRingOverlay(
-                        headingDeg = navState.telemetry.headingDeg,
-                        trueNorth = navState.trueNorth,
-                        declinationDeg = navState.compassDeclinationDeg,
-                        declinationUnknown = navState.compassDeclinationUnknown,
-                        calibrationNeeded = navState.telemetry.compassCalNeeded,
-                        targetBearingDeg = targetMetrics?.second,
-                        onToggleTrueMagnetic = onToggleTrueMagnetic,
-                        compact = true,
-                        rotateMapWithHeading = navState.rotateMapWithHeading,
-                        onToggleMapHeadingUp = onToggleMapHeadingUp,
-                    )
+                CompassRingOverlay(
+                    headingDeg = navState.telemetry.headingDeg,
+                    trueNorth = navState.trueNorth,
+                    declinationDeg = navState.compassDeclinationDeg,
+                    declinationUnknown = navState.compassDeclinationUnknown,
+                    calibrationNeeded = navState.telemetry.compassCalNeeded,
+                    targetBearingDeg = targetMetrics?.second,
+                    onToggleTrueMagnetic = onToggleTrueMagnetic,
+                    compact = true,
+                    rotateMapWithHeading = navState.rotateMapWithHeading,
+                    onToggleMapHeadingUp = onToggleMapHeadingUp,
+                )
 
-                    if (navState.pmTilesValidation is PmTilesValidation.Invalid) {
-                        Box(
-                            modifier = Modifier
-                                .clip(AegisShapes.Capsule)
-                                .background(colors.surfaceBase.copy(alpha = 0.78f))
-                                .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.Capsule)
-                                .padding(horizontal = 8.dp, vertical = 3.dp)
-                                .testTag("osm_attribution_badge"),
-                        ) {
-                            Text(
-                                text = OsmTileHttpConfig.OSM_ATTRIBUTION,
-                                style = type.log,
-                                color = colors.textSecondary,
-                                maxLines = 1,
-                            )
-                        }
+                if (navState.pmTilesValidation is PmTilesValidation.Invalid) {
+                    Box(
+                        modifier = Modifier
+                            .clip(AegisShapes.Capsule)
+                            .background(colors.surfaceBase.copy(alpha = 0.78f))
+                            .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.Capsule)
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                            .testTag("osm_attribution_badge"),
+                    ) {
+                        Text(
+                            text = OsmTileHttpConfig.OSM_ATTRIBUTION,
+                            style = type.log,
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                        )
                     }
                 }
             }
@@ -629,7 +625,7 @@ fun NavScreen(
             ) {
                 NavActionButton(
                     icon = Icons.Filled.MyLocation,
-                    label = if (navState.followUserLocation) "Follow" else "Center",
+                    label = if (navState.followUserLocation) strings.navFollow else strings.navCenter,
                     active = navState.followUserLocation,
                     activeColor = colors.secondary,
                     testTag = "nav_recenter_button",
@@ -661,12 +657,12 @@ fun NavScreen(
                 ) {
                     Icon(
                         imageVector = if (toolsExpanded) Icons.Filled.Close else Icons.Filled.Tune,
-                        contentDescription = if (toolsExpanded) "Close map tools" else "Open map tools",
+                        contentDescription = if (toolsExpanded) strings.navHide else strings.navTools,
                         tint = if (toolsExpanded || hasActiveTools) colors.primary else colors.textPrimary,
                         modifier = Modifier.size(16.dp),
                     )
                     Text(
-                        text = if (toolsExpanded) "Hide" else "Tools",
+                        text = if (toolsExpanded) strings.navHide else strings.navTools,
                         style = type.log.copy(fontWeight = FontWeight.Bold),
                         color = if (toolsExpanded || hasActiveTools) colors.primary else colors.textPrimary,
                     )
@@ -714,8 +710,8 @@ fun NavScreen(
                             icon = Icons.Filled.Download,
                             label = when {
                                 downloadingTilesCount > 0 -> "Caching…"
-                                usableCachedCount > 0 -> "Tiles ($usableCachedCount)"
-                                else -> "Tiles"
+                                usableCachedCount > 0 -> "${strings.navTiles} ($usableCachedCount)"
+                                else -> strings.navTiles
                             },
                             active = downloadingTilesCount > 0,
                             activeColor = colors.primary,
@@ -724,35 +720,33 @@ fun NavScreen(
                         )
                         NavActionButton(
                             icon = Icons.Filled.AltRoute,
-                            label = if (navState.isPickRoutePointsMode) "Tap A→B" else "Walk A→B",
+                            label = if (navState.isPickRoutePointsMode) strings.navTapRoute else strings.navWalkRoute,
                             active = navState.isPickRoutePointsMode || navState.walkingRoute != null,
                             activeColor = colors.secondary,
                             testTag = "nav_route_mode_button",
                             onClick = onToggleRoutePickMode,
                         )
-                        if (activeMapStyleJson != null) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                NavActionButton(
-                                    icon = Icons.Filled.Add,
-                                    label = "+",
-                                    active = false,
-                                    testTag = "nav_zoom_in_button",
-                                    onClick = {
-                                        zoomDeltaAmount = 1.0
-                                        zoomDeltaSeq++
-                                    },
-                                )
-                                NavActionButton(
-                                    icon = Icons.Filled.Remove,
-                                    label = "-",
-                                    active = false,
-                                    testTag = "nav_zoom_out_button",
-                                    onClick = {
-                                        zoomDeltaAmount = -1.0
-                                        zoomDeltaSeq++
-                                    },
-                                )
-                            }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            NavActionButton(
+                                icon = Icons.Filled.Add,
+                                label = "+",
+                                active = false,
+                                testTag = "nav_zoom_in_button",
+                                onClick = {
+                                    zoomDeltaAmount = 1.0
+                                    zoomDeltaSeq++
+                                },
+                            )
+                            NavActionButton(
+                                icon = Icons.Filled.Remove,
+                                label = "-",
+                                active = false,
+                                testTag = "nav_zoom_out_button",
+                                onClick = {
+                                    zoomDeltaAmount = -1.0
+                                    zoomDeltaSeq++
+                                },
+                            )
                         }
                         NavActionButton(
                             icon = Icons.Filled.FiberManualRecord,
@@ -765,7 +759,7 @@ fun NavScreen(
                         if (navState.trackPoints.size >= 2) {
                             NavActionButton(
                                 icon = Icons.Filled.Undo,
-                                label = if (navState.isBacktracking) "Backtrack*" else "Backtrack",
+                                label = if (navState.isBacktracking) "${strings.navBacktrack}*" else strings.navBacktrack,
                                 active = navState.isBacktracking,
                                 activeColor = colors.primary,
                                 testTag = "nav_backtrack_button",
@@ -834,14 +828,7 @@ fun NavScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(AegisShapes.CardHero)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                colors.surfaceElevated.copy(alpha = 0.96f),
-                                colors.surfaceContainerLow.copy(alpha = 0.98f),
-                            ),
-                        ),
-                    )
+                    .background(AegisGradients.elevatedCard(colors))
                     .border(AegisShapes.BorderWidth, colors.outlineHighlight, AegisShapes.CardHero)
                     .padding(horizontal = 12.dp, vertical = 10.dp)
                     .testTag("nav_poi_bottom_sheet"),
@@ -884,7 +871,7 @@ fun NavScreen(
                         Box(modifier = Modifier.weight(1f)) {
                             if (navState.searchQuery.isEmpty()) {
                                 Text(
-                                    text = "Search offline POI / Waypoints",
+                                    text = strings.navSearchPoiHint,
                                     style = type.label,
                                     color = colors.textSecondary,
                                     maxLines = 1,
@@ -926,27 +913,58 @@ fun NavScreen(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    NAV_CATEGORIES.forEach { (key, label) ->
+                    NAV_CATEGORIES.forEach { (key, fallbackLabel) ->
+                        val localizedLabel = when (key) {
+                            null -> strings.catAll
+                            "water" -> strings.catWater
+                            "hospital" -> strings.catHospital
+                            "shelter" -> strings.catShelter
+                            "ham_repeater" -> strings.catHamRpt
+                            "pharmacy" -> strings.catPharmacy
+                            "waypoints" -> strings.catWaypoints
+                            else -> fallbackLabel
+                        }
                         val selected = navState.selectedCategory == key
-                        Box(
+                        val resourceCategory = key?.let { MapResourceCategory.fromRawCategory(it) }
+                        val chipAccent = resourceCategory?.fillColor(nightRedMode) ?: colors.primary
+                        Row(
                             modifier = Modifier
                                 .defaultMinSize(minHeight = 40.dp)
                                 .clip(if (selected) AegisShapes.MorphedActive else AegisShapes.Capsule)
-                                .background(if (selected) colors.primaryTint else colors.surfaceContainerHigh)
+                                .background(
+                                    if (selected) chipAccent.copy(alpha = 0.22f) else colors.surfaceContainerHigh,
+                                )
                                 .border(
                                     AegisShapes.BorderWidth,
-                                    if (selected) colors.primary else colors.outlineSubtle,
+                                    if (selected) chipAccent else chipAccent.copy(alpha = if (resourceCategory != null) 0.42f else 0.25f),
                                     if (selected) AegisShapes.MorphedActive else AegisShapes.Capsule,
                                 )
                                 .clickable { onSelectCategory(key) }
-                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                                .padding(horizontal = 11.dp, vertical = 7.dp)
                                 .testTag("nav_cat_${key ?: "all"}"),
-                            contentAlignment = Alignment.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
+                            if (resourceCategory != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .clip(CircleShape)
+                                        .background(chipAccent),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = resourceCategory.icon,
+                                        contentDescription = null,
+                                        tint = resourceCategory.glyphColor(nightRedMode),
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                }
+                            }
                             Text(
-                                text = label,
+                                text = localizedLabel,
                                 style = type.log.copy(fontWeight = FontWeight.Bold),
-                                color = if (selected) colors.primary else colors.textPrimary,
+                                color = if (selected) chipAccent else colors.textPrimary,
                             )
                         }
                     }
@@ -1006,6 +1024,8 @@ fun NavScreen(
                                     subtitle = metrics?.let {
                                         "${AegisUnitFormat.distance(it.first, useImperialUnits)} • ${it.second.toInt()}° ${GeoMath.cardinalDirection(it.second)}"
                                     } ?: GeoMath.formatDecimalDegrees(wp.lat, wp.lon),
+                                    category = MapResourceCategory.WAYPOINT,
+                                    nightRedMode = nightRedMode,
                                     onNavigate = {
                                         onNavigateToTarget(ActiveNavigationTarget(wp.name, wp.lat, wp.lon))
                                     },
@@ -1085,6 +1105,8 @@ fun NavScreen(
                                 PoiResultRow(
                                     name = poi.name,
                                     subtitle = "$catPrefix${AegisUnitFormat.distance(poi.distanceMeters, useImperialUnits)} • ${poi.bearingDeg.toInt()}° ${poi.cardinal}",
+                                    category = MapResourceCategory.fromRawCategory(poi.category),
+                                    nightRedMode = nightRedMode,
                                     onNavigate = {
                                         onNavigateToTarget(ActiveNavigationTarget(poi.name, poi.lat, poi.lon))
                                     },
@@ -1134,10 +1156,13 @@ fun NavScreen(
 private fun PoiResultRow(
     name: String,
     subtitle: String,
+    category: MapResourceCategory = MapResourceCategory.OTHER,
+    nightRedMode: Boolean = false,
     onNavigate: () -> Unit,
 ) {
     val colors = AegisTheme.colors
     val type = AegisTheme.typography
+    val badgeColor = category.fillColor(nightRedMode)
 
     Row(
         modifier = Modifier
@@ -1146,10 +1171,25 @@ private fun PoiResultRow(
             .clip(AegisShapes.Pill)
             .background(colors.surfaceContainerHigh)
             .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.Pill)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(CircleShape)
+                .background(badgeColor.copy(alpha = 0.22f))
+                .border(AegisShapes.BorderWidth, badgeColor, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = category.icon,
+                contentDescription = category.shortLabel,
+                tint = badgeColor,
+                modifier = Modifier.size(17.dp),
+            )
+        }
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = name,
@@ -1161,7 +1201,7 @@ private fun PoiResultRow(
             Text(
                 text = subtitle,
                 style = type.log,
-                color = colors.secondary,
+                color = badgeColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -1378,106 +1418,6 @@ private fun NavActionButton(
     }
 }
 
-@Composable
-private fun CompassGridFallbackCanvas(
-    userLat: Double?,
-    userLon: Double?,
-    waypoints: List<WaypointEntity>,
-    trackPoints: List<TrackPointEntity>,
-    nearbyPois: List<NearbyPoiResult>,
-    activeTarget: ActiveNavigationTarget?,
-    walkingRoutePoints: List<RouteCoord> = emptyList(),
-    routeStart: RouteCoord? = null,
-    routeEnd: RouteCoord? = null,
-    onLongPressDropHere: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = AegisTheme.colors
-    Canvas(
-        modifier = modifier
-            .background(colors.surfaceBase)
-            .pointerInput(Unit) {
-                detectTapGestures(onLongPress = { onLongPressDropHere() })
-            },
-    ) {
-        val step = 48.dp.toPx()
-        var x = 0f
-        while (x < size.width) {
-            drawLine(colors.outlineSubtle.copy(alpha = 0.35f), Offset(x, 0f), Offset(x, size.height), 1f)
-            x += step
-        }
-        var y = 0f
-        while (y < size.height) {
-            drawLine(colors.outlineSubtle.copy(alpha = 0.35f), Offset(0f, y), Offset(size.width, y), 1f)
-            y += step
-        }
-
-        val cx = size.width / 2f
-        val cy = size.height / 2f
-        listOf(0.28f, 0.52f, 0.78f).forEach { factor ->
-            drawCircle(
-                color = colors.primary.copy(alpha = 0.06f),
-                radius = size.minDimension * factor * 0.5f,
-                center = Offset(cx, cy),
-                style = Stroke(width = 1.dp.toPx()),
-            )
-        }
-
-        val anchorLat = userLat ?: routeStart?.lat ?: activeTarget?.lat
-        val anchorLon = userLon ?: routeStart?.lon ?: activeTarget?.lon
-        if (anchorLat != null && anchorLon != null) {
-            val scaleM = 2.0
-            val cosLat = kotlin.math.cos(Math.toRadians(anchorLat))
-            val trackPath = Path()
-            trackPoints.forEachIndexed { idx, pt ->
-                val dx = ((pt.lon - anchorLon) * 111_320.0 * cosLat / scaleM).toFloat()
-                val dy = (-(pt.lat - anchorLat) * 111_320.0 / scaleM).toFloat()
-                val p = Offset(cx + dx, cy + dy)
-                if (idx == 0) trackPath.moveTo(p.x, p.y) else trackPath.lineTo(p.x, p.y)
-            }
-            if (trackPoints.size >= 2) {
-                drawPath(trackPath, color = colors.primary, style = Stroke(width = 3.dp.toPx()))
-            }
-            if (walkingRoutePoints.size >= 2) {
-                val routePath = Path()
-                walkingRoutePoints.forEachIndexed { idx, pt ->
-                    val dx = ((pt.lon - anchorLon) * 111_320.0 * cosLat / scaleM).toFloat()
-                    val dy = (-(pt.lat - anchorLat) * 111_320.0 / scaleM).toFloat()
-                    val p = Offset(cx + dx, cy + dy)
-                    if (idx == 0) routePath.moveTo(p.x, p.y) else routePath.lineTo(p.x, p.y)
-                }
-                drawPath(routePath, color = colors.secondary, style = Stroke(width = 4.dp.toPx()))
-            }
-            listOfNotNull(routeStart, routeEnd).forEach { ep ->
-                val dx = ((ep.lon - anchorLon) * 111_320.0 * cosLat / scaleM).toFloat()
-                val dy = (-(ep.lat - anchorLat) * 111_320.0 / scaleM).toFloat()
-                drawCircle(colors.secondary, radius = 7.dp.toPx(), center = Offset(cx + dx, cy + dy))
-            }
-            if (activeTarget != null) {
-                val tx = ((activeTarget.lon - anchorLon) * 111_320.0 * cosLat / scaleM).toFloat()
-                val ty = (-(activeTarget.lat - anchorLat) * 111_320.0 / scaleM).toFloat()
-                if (walkingRoutePoints.size < 2) {
-                    drawLine(colors.error, Offset(cx, cy), Offset(cx + tx, cy + ty), strokeWidth = 2.dp.toPx())
-                }
-                drawCircle(colors.error, radius = 8.dp.toPx(), center = Offset(cx + tx, cy + ty))
-            }
-            nearbyPois.forEach { poi ->
-                val dx = ((poi.lon - anchorLon) * 111_320.0 * cosLat / scaleM).toFloat()
-                val dy = (-(poi.lat - anchorLat) * 111_320.0 / scaleM).toFloat()
-                drawCircle(colors.textSecondary, radius = 4.dp.toPx(), center = Offset(cx + dx, cy + dy))
-            }
-            waypoints.forEach { wp ->
-                val dx = ((wp.lon - anchorLon) * 111_320.0 * cosLat / scaleM).toFloat()
-                val dy = (-(wp.lat - anchorLat) * 111_320.0 / scaleM).toFloat()
-                drawCircle(colors.primary, radius = 6.dp.toPx(), center = Offset(cx + dx, cy + dy))
-            }
-            if (userLat != null && userLon != null) {
-                drawCircle(colors.secondary.copy(alpha = 0.25f), radius = 16.dp.toPx(), center = Offset(cx, cy))
-                drawCircle(colors.secondary, radius = 8.dp.toPx(), center = Offset(cx, cy))
-            }
-        }
-    }
-}
 
 @Composable
 private fun DropWaypointDialog(

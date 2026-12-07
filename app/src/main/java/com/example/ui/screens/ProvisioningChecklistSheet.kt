@@ -65,8 +65,10 @@ import com.example.R
 import com.example.data.GemmaModelCatalog
 import com.example.data.GemmaModelSpec
 import com.example.data.ModelDownloadStatus
+import com.example.ui.components.AegisBackdrop
 import com.example.ui.state.AssetCheckStatus
 import com.example.ui.state.ProvisioningAssetItem
+import com.example.ui.theme.AegisGradients
 import com.example.ui.theme.AegisShapes
 import com.example.ui.theme.AegisTheme
 import java.util.Locale
@@ -168,48 +170,54 @@ fun ProvisioningChecklistSheet(
         )
     }
 
-    Column(
+    val strings = AegisTheme.strings
+
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .background(colors.surfaceBase)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 12.dp)
             .testTag("provisioning_checklist_screen"),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        AegisBackdrop()
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(colors.surfaceContainerHigh)
-                    .border(AegisShapes.BorderWidth, colors.outlineSubtle, CircleShape)
-                    .testTag("provisioning_back_button"),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back",
-                    tint = colors.textPrimary,
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(id = R.string.provisioning_title),
-                    style = type.heading,
-                    color = colors.primary,
-                )
-                Text(
-                    text = stringResource(id = R.string.provisioning_subtitle),
-                    style = type.label,
-                    color = colors.textSecondary,
-                )
-            }
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(AegisGradients.rowSurface(colors))
+                        .border(AegisShapes.BorderWidth, colors.outlineSubtle, CircleShape)
+                        .testTag("provisioning_back_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = strings.actionClose,
+                        tint = colors.textPrimary,
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = strings.provisioningTitle,
+                        style = type.heading,
+                        color = colors.primary,
+                    )
+                    Text(
+                        text = strings.provisioningSubtitle,
+                        style = type.label,
+                        color = colors.textSecondary,
+                    )
+                }
             IconButton(
                 onClick = onRefresh,
                 modifier = Modifier
@@ -425,6 +433,7 @@ fun ProvisioningChecklistSheet(
                     }
                 }
             }
+        }
         }
     }
 }

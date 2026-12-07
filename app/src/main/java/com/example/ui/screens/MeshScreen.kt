@@ -40,6 +40,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.BluetoothDisabled
@@ -52,6 +53,7 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.ShareLocation
 import androidx.compose.material.icons.filled.Sync
@@ -114,9 +116,11 @@ import com.example.mesh.SosEmergencyType
 import com.example.mesh.SosState
 import com.example.mesh.TripSafetySession
 import com.example.mesh.TrustedContact
+import com.example.ui.components.AegisQrScannerPanel
 import com.example.ui.components.FloatingDockReservedHeight
 import com.example.ui.components.QrMatrixCanvas
 import com.example.ui.components.TrustedCircleTripCard
+import com.example.ui.theme.AegisGradients
 import com.example.ui.theme.AegisMotion
 import com.example.ui.theme.AegisShapes
 import com.example.ui.theme.AegisTheme
@@ -187,11 +191,13 @@ fun MeshScreen(
 
     val colors = AegisTheme.colors
     val type = AegisTheme.typography
+    val strings = AegisTheme.strings
     val context = LocalContext.current
 
     var inspectingPeer by remember { mutableStateOf<MeshPeerEntity?>(null) }
     var showGroupKeyDialog by remember { mutableStateOf(false) }
     var showQrIdentitySheet by remember { mutableStateOf(false) }
+    var qrSheetInitialScanMode by remember { mutableStateOf(false) }
     var fieldDialog by remember { mutableStateOf<String?>(null) }
     var hazardKind by remember { mutableStateOf(HazardKind.FLOOD) }
     var hazardSeverity by remember { mutableStateOf(HazardSeverity.WARNING) }
@@ -240,7 +246,7 @@ fun MeshScreen(
             ) {
                 Icon(Icons.Filled.BluetoothDisabled, contentDescription = null, tint = colors.error, modifier = Modifier.size(18.dp))
                 Text(
-                    text = "RF-SILENT ACTIVE: Mesh radio & SOS transmit hardware-blocked.",
+                    text = strings.meshRfSilentBanner,
                     style = type.label.copy(fontWeight = FontWeight.Bold),
                     color = colors.error,
                 )
@@ -310,11 +316,7 @@ fun MeshScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(AegisShapes.CardHero)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(colors.surfaceElevated, colors.surfaceContainerLow),
-                    ),
-                )
+                .background(AegisGradients.elevatedCard(colors))
                 .border(AegisShapes.BorderWidth, colors.outlineHighlight, AegisShapes.CardHero)
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -352,34 +354,70 @@ fun MeshScreen(
                             )
                         }
                         Row(
-                            modifier = Modifier
-                                .defaultMinSize(minHeight = 40.dp)
-                                .clip(AegisShapes.Capsule)
-                                .background(colors.primaryTint)
-                                .border(AegisShapes.BorderWidth, colors.primary.copy(alpha = 0.55f), AegisShapes.Capsule)
-                                .clickable { showQrIdentitySheet = true }
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
-                                .testTag("mesh_open_qr_button"),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.QrCode2,
-                                contentDescription = "Show peer identity QR code",
-                                tint = colors.primary,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                text = "QR ID",
-                                style = type.log.copy(fontWeight = FontWeight.Bold),
-                                color = colors.primary,
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 40.dp)
+                                    .clip(AegisShapes.Capsule)
+                                    .background(colors.primaryTint)
+                                    .border(AegisShapes.BorderWidth, colors.primary.copy(alpha = 0.55f), AegisShapes.Capsule)
+                                    .clickable {
+                                        qrSheetInitialScanMode = false
+                                        showQrIdentitySheet = true
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    .testTag("mesh_open_qr_button"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.QrCode2,
+                                    contentDescription = "Show peer identity QR code",
+                                    tint = colors.primary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = strings.meshQrId,
+                                    style = type.log.copy(fontWeight = FontWeight.Bold),
+                                    color = colors.primary,
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 40.dp)
+                                    .clip(AegisShapes.Capsule)
+                                    .background(colors.secondaryTint)
+                                    .border(AegisShapes.BorderWidth, colors.secondary.copy(alpha = 0.65f), AegisShapes.Capsule)
+                                    .clickable {
+                                        qrSheetInitialScanMode = true
+                                        showQrIdentitySheet = true
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    .testTag("mesh_scan_qr_button"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.QrCodeScanner,
+                                    contentDescription = strings.meshScanQr,
+                                    tint = colors.secondary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = strings.meshScanQr,
+                                    style = type.log.copy(fontWeight = FontWeight.Bold),
+                                    color = colors.secondary,
+                                )
+                            }
                         }
                     }
 
                     if (meshState.peers.isEmpty()) {
                         Text(
-                            text = if (isRfSilent) "Radios silenced." else "Listening for AEGIS-0 nodes. Messages queue in DTN store.",
+                            text = if (isRfSilent) strings.meshRadiosSilenced else strings.meshListeningHint,
                             style = type.log,
                             color = colors.textSecondary,
                         )
@@ -477,8 +515,13 @@ fun MeshScreen(
                         ch == MeshChannel.DIRECT && meshState.selectedDirectPeerId != null -> " →${meshState.selectedDirectPeerId.takeLast(4)}"
                         else -> ""
                     }
+                    val channelLabel = when (ch) {
+                        MeshChannel.PUBLIC -> strings.meshChannelPublic
+                        MeshChannel.GROUP -> strings.meshChannelGroup
+                        MeshChannel.DIRECT -> strings.meshChannelDirect
+                    }
                     Text(
-                        text = "${ch.label}$suffix",
+                        text = "$channelLabel$suffix",
                         style = type.log.copy(fontWeight = FontWeight.Bold),
                         color = if (selected) colors.primary else colors.textSecondary,
                         maxLines = 1,
@@ -608,7 +651,7 @@ fun MeshScreen(
                             .padding(16.dp),
                     ) {
                         Text(
-                            text = "Zero-Net DTN Feed empty. Messages queue locally and automatically hop via nearby AEGIS-0 nodes (Spray-and-Wait TTL max 5).",
+                            text = strings.meshFeedEmpty,
                             style = type.label,
                             color = colors.textSecondary,
                         )
@@ -686,7 +729,7 @@ fun MeshScreen(
                 contentAlignment = Alignment.CenterStart,
             ) {
                 if (meshState.composerText.isEmpty()) {
-                    Text("DTN broadcast (max 240 chars)…", style = type.label, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(strings.meshComposerHint, style = type.label, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 BasicTextField(
                     value = meshState.composerText,
@@ -723,7 +766,14 @@ fun MeshScreen(
         PeerQrIdentitySheet(
             callsign = meshState.localCallsign,
             transportLabel = meshState.transportLabel,
-            qrPayload = meshState.localQrPayload.ifBlank { "aegis0://peer?callsign=${meshState.localCallsign}" },
+            qrPayload = meshState.localQrPayload.ifBlank {
+                meshState.localInviteUri.ifBlank { "aegis0://peer?callsign=${meshState.localCallsign}" }
+            },
+            initialScanMode = qrSheetInitialScanMode,
+            computeSasForPeer = computeSasForPeer,
+            onFriendVerifiedAndAdded = { uri, name, role ->
+                onAddTrustedContactByInvite(uri, name, role)
+            },
             onDismiss = { showQrIdentitySheet = false },
         )
     }
@@ -909,6 +959,9 @@ private fun PeerQrIdentitySheet(
     callsign: String,
     transportLabel: String,
     qrPayload: String,
+    initialScanMode: Boolean = false,
+    computeSasForPeer: (publicKeyHex: String) -> String? = { null },
+    onFriendVerifiedAndAdded: (inviteUri: String, customName: String?, role: String) -> Unit = { _, _, _ -> },
     onDismiss: () -> Unit,
 ) {
     val colors = AegisTheme.colors
@@ -916,6 +969,7 @@ private fun PeerQrIdentitySheet(
     val clipboard = LocalClipboardManager.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var copied by remember { mutableStateOf(false) }
+    var isScanMode by remember(initialScanMode) { mutableStateOf(initialScanMode) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -927,6 +981,7 @@ private fun PeerQrIdentitySheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 12.dp)
                 .testTag("mesh_qr_identity_sheet"),
@@ -939,7 +994,7 @@ private fun PeerQrIdentitySheet(
                 color = colors.primary,
             )
             Text(
-                text = stringResource(id = R.string.peer_qr_title),
+                text = if (isScanMode) "Scan Friend's QR ID" else stringResource(id = R.string.peer_qr_title),
                 style = type.heading,
                 color = colors.textPrimary,
             )
@@ -949,62 +1004,163 @@ private fun PeerQrIdentitySheet(
                 color = colors.secondary,
             )
 
-            QrMatrixCanvas(
-                payload = qrPayload,
-                modifier = Modifier
-                    .fillMaxWidth(0.72f)
-                    .widthIn(max = 260.dp),
-            )
-
-            Box(
+            // Segmented Switcher: MY QR ID vs SCAN FRIEND QR
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(AegisShapes.Pill)
+                    .clip(AegisShapes.Capsule)
                     .background(colors.surfaceBase)
-                    .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.Pill)
-                    .padding(10.dp),
+                    .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.Capsule)
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text(
-                    text = qrPayload,
-                    style = type.log,
-                    color = colors.textSecondary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 42.dp)
+                        .clip(AegisShapes.Capsule)
+                        .background(if (!isScanMode) colors.primaryTint else Color.Transparent)
+                        .clickable { isScanMode = false }
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                        .testTag("qr_sheet_tab_my_qr"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.QrCode2,
+                            contentDescription = null,
+                            tint = if (!isScanMode) colors.primary else colors.textSecondary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "MY QR ID",
+                            style = type.log.copy(fontWeight = FontWeight.Bold),
+                            color = if (!isScanMode) colors.primary else colors.textSecondary,
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 42.dp)
+                        .clip(AegisShapes.Capsule)
+                        .background(if (isScanMode) colors.secondaryTint else Color.Transparent)
+                        .clickable { isScanMode = true }
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                        .testTag("qr_sheet_tab_scan_qr"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.QrCodeScanner,
+                            contentDescription = null,
+                            tint = if (isScanMode) colors.secondary else colors.textSecondary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "SCAN FRIEND QR",
+                            style = type.log.copy(fontWeight = FontWeight.Bold),
+                            color = if (isScanMode) colors.secondary else colors.textSecondary,
+                        )
+                    }
+                }
+            }
+
+            if (!isScanMode) {
+                QrMatrixCanvas(
+                    payload = qrPayload,
+                    modifier = Modifier
+                        .fillMaxWidth(0.72f)
+                        .widthIn(max = 260.dp),
+                )
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(AegisShapes.Pill)
+                        .background(colors.surfaceBase)
+                        .border(AegisShapes.BorderWidth, colors.outlineSubtle, AegisShapes.Pill)
+                        .padding(10.dp),
+                ) {
+                    Text(
+                        text = qrPayload,
+                        style = type.log,
+                        color = colors.textSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Button(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(qrPayload))
+                            copied = true
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.primary,
+                            contentColor = colors.onPrimary,
+                        ),
+                        shape = AegisShapes.Capsule,
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 52.dp)
+                            .testTag("mesh_copy_qr_payload_button"),
+                    ) {
+                        Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Text(
+                            text = if (copied) "  Copied!" else "  Copy Identity URI",
+                            style = type.label.copy(fontWeight = FontWeight.Bold),
+                        )
+                    }
+
+                    Button(
+                        onClick = { isScanMode = true },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.secondary,
+                            contentColor = colors.onPrimary,
+                        ),
+                        shape = AegisShapes.Capsule,
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 52.dp)
+                            .testTag("mesh_switch_to_scan_qr_button"),
+                    ) {
+                        Icon(Icons.Filled.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Text(
+                            text = "  Scan Friend QR",
+                            style = type.label.copy(fontWeight = FontWeight.Bold),
+                        )
+                    }
+                }
+            } else {
+                AegisQrScannerPanel(
+                    computeSasForPeer = computeSasForPeer,
+                    onFriendVerifiedAndAdded = { uri, customName, role ->
+                        onFriendVerifiedAndAdded(uri, customName, role)
+                    },
                 )
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            OutlinedButton(
+                onClick = onDismiss,
+                shape = AegisShapes.Capsule,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("mesh_qr_sheet_close_button"),
             ) {
-                Button(
-                    onClick = {
-                        clipboard.setText(AnnotatedString(qrPayload))
-                        copied = true
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.primary,
-                        contentColor = colors.onPrimary,
-                    ),
-                    shape = AegisShapes.Capsule,
-                    modifier = Modifier
-                        .weight(1f)
-                        .defaultMinSize(minHeight = 52.dp)
-                        .testTag("mesh_copy_qr_payload_button"),
-                ) {
-                    Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Text(
-                        text = if (copied) "  Copied!" else "  Copy Identity URI",
-                        style = type.label.copy(fontWeight = FontWeight.Bold),
-                    )
-                }
-                OutlinedButton(
-                    onClick = onDismiss,
-                    shape = AegisShapes.Capsule,
-                    modifier = Modifier.defaultMinSize(minHeight = 52.dp),
-                ) {
-                    Text("Close", style = type.label.copy(fontWeight = FontWeight.Bold))
-                }
+                Text("Close", style = type.label.copy(fontWeight = FontWeight.Bold))
             }
         }
     }

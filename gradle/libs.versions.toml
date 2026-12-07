@@ -48,6 +48,7 @@ androidxSqlite = "2.5.0"
 # Phase 4 stack (verified on Google Maven / Maven Central)
 playServicesNearby = "19.5.1"
 tinkAndroid = "1.24.0"
+zxingCore = "3.5.3"
 
 
 [libraries]
@@ -108,6 +109,7 @@ sqlcipher-android = { group = "net.zetetic", name = "sqlcipher-android", version
 androidx-sqlite = { group = "androidx.sqlite", name = "sqlite", version.ref = "androidxSqlite" }
 play-services-nearby = { group = "com.google.android.gms", name = "play-services-nearby", version.ref = "playServicesNearby" }
 tink-android = { group = "com.google.crypto.tink", name = "tink-android", version.ref = "tinkAndroid" }
+zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxingCore" }
 
 
 [plugins]

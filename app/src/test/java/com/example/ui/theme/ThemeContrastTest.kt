@@ -115,4 +115,37 @@ class ThemeContrastTest {
             )
         }
     }
+
+    @Test
+    fun `normal and night red palettes define distinct gradients and night red stays pure red`() {
+        val normal = TacticalDarkExtendedColors
+        assertTrue("Normal gradientTop should differ from gradientBottom", normal.gradientTop != normal.gradientBottom)
+        assertTrue("Normal gradientTop should differ from gradientMid", normal.gradientTop != normal.gradientMid)
+
+        val red = NightRedExtendedColors
+        val maxAllowedLuminance = relativeLuminance(Color(0xFFEF9A9A))
+        val redGradients = listOf(
+            red.gradientTop,
+            red.gradientMid,
+            red.gradientBottom,
+            red.gradientEverydayTop,
+            red.gradientSosTop,
+            red.gradientAccentPrimary,
+            red.gradientAccentSecondary,
+            red.gradientAccentHorizon,
+        )
+
+        assertTrue("NightRed gradientTop should differ from gradientBottom", red.gradientTop != red.gradientBottom)
+        assertTrue("NightRed gradientTop should differ from gradientMid", red.gradientTop != red.gradientMid)
+
+        for (stop in redGradients) {
+            assertTrue("NightRed gradient stop $stop must have zero green channel", stop.green == 0f)
+            assertTrue("NightRed gradient stop $stop must have zero blue channel", stop.blue == 0f)
+            val lum = relativeLuminance(stop)
+            assertTrue(
+                "NightRed gradient stop $stop luminance $lum exceeds #EF9A9A ceiling ($maxAllowedLuminance)",
+                lum <= maxAllowedLuminance + 0.0001f,
+            )
+        }
+    }
 }

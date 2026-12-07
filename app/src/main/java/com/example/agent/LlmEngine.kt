@@ -211,6 +211,25 @@ object DeviceCapabilityInspector {
             hardware.contains("vsoc")
     }
 
+    /**
+     * Checks whether a hardware DRM/GPU render node (e.g. `/dev/dri/renderD128` on Mesa/emulator
+     * or `/dev/kgsl-3d0` / `/dev/mali0` on physical SoCs) is present.
+     * On headless container emulators without `/dev/dri/renderD128`, attempting to initialize
+     * Mesa EGL (`ThreadedRenderer` or MapLibre `EGLBackend`) logs
+     * `E/platform: Failed to open rendernode: No such file or directory`.
+     */
+    fun hasHardwareRenderNode(): Boolean {
+        return runCatching {
+            if (isEmulator()) {
+                File("/dev/dri/renderD128").exists()
+            } else {
+                // Physical Android phones restrict unprivileged stat() on /dev GPU nodes via SELinux,
+                // while providing standard GLES3 hardware drivers through libEGL.
+                true
+            }
+        }.getOrDefault(false)
+    }
+
     /** E4B needs substantial runtime headroom beyond the model file itself. */
     fun shouldUseE4B(totalRamMb: Long, availableRamMb: Long, thermalStatus: Int): Boolean =
         totalRamMb >= 10_000L && availableRamMb >= 5_500L &&

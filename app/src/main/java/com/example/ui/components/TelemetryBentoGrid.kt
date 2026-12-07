@@ -48,6 +48,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.example.ui.state.TelemetryMode
 import com.example.ui.state.TelemetrySnapshot
+import com.example.ui.theme.AegisGradients
 import com.example.ui.theme.AegisShapes
 import com.example.ui.theme.AegisTheme
 import com.example.ui.theme.AegisUnitFormat
@@ -64,6 +65,7 @@ fun TelemetryBentoGrid(
 ) {
     val colors = AegisTheme.colors
     val type = AegisTheme.typography
+    val strings = AegisTheme.strings
     var expanded by remember(compactExpandable) { mutableStateOf(!compactExpandable) }
 
     val headingShort = when {
@@ -90,7 +92,7 @@ fun TelemetryBentoGrid(
 
     val coordValue = when (telemetry.mode) {
         TelemetryMode.PERMISSION_DENIED -> "LOC DENIED"
-        TelemetryMode.NO_FIX -> "NO GNSS FIX"
+        TelemetryMode.NO_FIX -> strings.telemetryNoFix
         TelemetryMode.ESTIMATED, TelemetryMode.GNSS -> {
             val lat = telemetry.latitude
             val lon = telemetry.longitude
@@ -106,7 +108,7 @@ fun TelemetryBentoGrid(
                     lonDir,
                 )
             } else {
-                "NO GNSS FIX"
+                strings.telemetryNoFix
             }
         }
     }
@@ -148,14 +150,7 @@ fun TelemetryBentoGrid(
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = 48.dp)
                     .clip(AegisShapes.Pill)
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(
-                                colors.surfaceContainerHigh.copy(alpha = 0.9f),
-                                colors.surfaceContainerLow.copy(alpha = 0.92f),
-                            ),
-                        ),
-                    )
+                    .background(AegisGradients.subtleRibbon(colors))
                     .border(
                         AegisShapes.BorderWidth,
                         if (telemetry.stormDropWarning) colors.warning.copy(alpha = 0.65f) else colors.outlineSubtle,
@@ -215,7 +210,7 @@ fun TelemetryBentoGrid(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     BentoTile(
-                        label = "COMPASS",
+                        label = strings.telemetryCompass,
                         value = headingValue,
                         icon = Icons.Filled.Explore,
                         accentColor = headingTint,
@@ -224,7 +219,7 @@ fun TelemetryBentoGrid(
                         modifier = Modifier.weight(1f),
                     )
                     BentoTile(
-                        label = if (telemetry.mode == TelemetryMode.ESTIMATED) "ESTIMATED (DR)" else "POSITION",
+                        label = if (telemetry.mode == TelemetryMode.ESTIMATED) strings.telemetryEstimated else strings.telemetryPosition,
                         value = coordValue,
                         icon = if (telemetry.mode == TelemetryMode.PERMISSION_DENIED) Icons.Filled.GpsOff else Icons.Filled.GpsFixed,
                         accentColor = coordTint,
@@ -245,7 +240,7 @@ fun TelemetryBentoGrid(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     BentoTile(
-                        label = "ALTITUDE",
+                        label = strings.telemetryAltitude,
                         value = altText,
                         icon = Icons.Filled.Landscape,
                         accentColor = colors.textPrimary,
@@ -265,7 +260,7 @@ fun TelemetryBentoGrid(
                         }
                         val baroTint = if (telemetry.stormDropWarning) colors.warning else colors.textPrimary
                         BentoTile(
-                            label = if (telemetry.stormDropWarning) "STORM DROP ⚠" else "BAROMETER",
+                            label = if (telemetry.stormDropWarning) strings.telemetryStormDrop else strings.telemetryBarometer,
                             value = baroText,
                             icon = if (telemetry.stormDropWarning) Icons.Filled.Warning else Icons.Filled.Speed,
                             accentColor = baroTint,
@@ -331,14 +326,7 @@ private fun BentoTile(
         modifier = modifier
             .defaultMinSize(minHeight = 72.dp)
             .clip(AegisShapes.BentoTile)
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        colors.surfaceContainerHigh.copy(alpha = 0.86f),
-                        colors.surfaceContainerLow.copy(alpha = 0.92f),
-                    ),
-                ),
-            )
+            .background(AegisGradients.elevatedCard(colors))
             .border(AegisShapes.BorderWidth, accentColor.copy(alpha = 0.34f), AegisShapes.BentoTile)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp)

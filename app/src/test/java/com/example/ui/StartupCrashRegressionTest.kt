@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import com.example.MainActivity
 import com.example.agent.DeviceCapabilityInspector
@@ -541,5 +542,71 @@ class StartupCrashRegressionTest {
         assertEquals(AppOperatingMode.EVERYDAY, everydayVm.uiState.value.appOperatingMode)
         assertEquals(IntelSubTab.VAULT, everydayVm.intelState.value.selectedTab)
     }
+
+    @Test
+    fun `MeshScreen SCAN QR button decodes friend QR bitmap and verifies friend into Mesh and Trusted Circle`() {
+        val friendQrUri = "aegis0://peer?id=0123456789abcdef&ed=${"a".repeat(64)}&x=${"b".repeat(64)}&name=Kiran-Mesh&role=Team"
+
+        // 1. Verify end-to-end offline QR encode -> Bitmap -> AegisQrDecoder.decodeBitmap (both standard and Night-Red)
+        val standardQrBitmap = com.example.ui.components.AegisQrDecoder.renderQrToBitmap(friendQrUri, sizePx = 420, nightRed = false)
+        assertEquals(friendQrUri, com.example.ui.components.AegisQrDecoder.decodeBitmap(standardQrBitmap).getOrThrow())
+
+        val nightRedQrBitmap = com.example.ui.components.AegisQrDecoder.renderQrToBitmap(friendQrUri, sizePx = 420, nightRed = true)
+        assertEquals(friendQrUri, com.example.ui.components.AegisQrDecoder.decodeBitmap(nightRedQrBitmap).getOrThrow())
+
+        // 2. Verify MeshScreen SCAN QR button opens PeerQrIdentitySheet on SCAN FRIEND QR tab and adds the friend
+        var addedInviteTriple: Triple<String, String?, String>? = null
+        composeRule.setContent {
+            AegisTheme {
+                com.example.ui.screens.MeshScreen(
+                    meshState = MeshUiState(
+                        localCallsign = "AEGIS-9F2A",
+                        localQrPayload = "aegis0://peer?id=fedcba9876543210&ed=${"c".repeat(64)}&x=${"d".repeat(64)}",
+                    ),
+                    isRfSilent = false,
+                    dockVisible = true,
+                    emergencyDialAvailable = true,
+                    onBackToCommand = {},
+                    onSelectChannel = {},
+                    onUpdateGroupPassphrase = {},
+                    onSelectDirectPeer = {},
+                    onToggleIncludeLocation = {},
+                    onComposerChanged = {},
+                    onSendMessage = {},
+                    onVerifyPeer = { _, _ -> },
+                    onRangeTestPeer = {},
+                    onArmSos = {},
+                    onCancelSos = {},
+                    onPermissionsUpdated = {},
+                    computeSasForPeer = { "482910" },
+                    onAddTrustedContactByInvite = { uri, name, role ->
+                        addedInviteTriple = Triple(uri, name, role)
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Tap SCAN QR button next to QR ID on MeshScreen
+        composeRule.onNodeWithTag("mesh_scan_qr_button").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("aegis_qr_scanner_panel").assertExists()
+
+        // Enter/scan the decoded friend QR payload into the scanner panel
+        composeRule.onNodeWithTag("qr_scanner_manual_uri_input")
+            .performScrollTo()
+            .performTextInput(friendQrUri)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("qr_scanner_detected_card").assertExists()
+        composeRule.onNodeWithTag("qr_scanner_confirm_add_button")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(friendQrUri, addedInviteTriple?.first)
+    }
 }
+
 
