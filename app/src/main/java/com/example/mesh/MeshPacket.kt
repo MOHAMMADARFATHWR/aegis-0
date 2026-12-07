@@ -126,6 +126,7 @@ data class MeshPacket(
         const val FLAG_DIRECT_ENC = 0x04
         const val FLAG_SOS_PRIORITY = 0x08
         const val FLAG_REQUEST_ACK = 0x10
+        const val FLAG_HIGH_PRIORITY = 0x20
 
         fun newMsgId(): ByteArray {
             val uuid = UUID.randomUUID()

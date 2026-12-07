@@ -72,6 +72,9 @@ import com.example.hal.StepHal
 import com.example.mesh.AlertReceiptStatus
 import com.example.mesh.MeshChannel
 import com.example.mesh.MeshForegroundService
+import com.example.mesh.FieldOperationsCodec
+import com.example.mesh.HazardKind
+import com.example.mesh.HazardSeverity
 import com.example.mesh.MeshRepository
 import com.example.mesh.MeshTransportFactory
 import com.example.mesh.NearbySosBeaconManager
@@ -1503,6 +1506,7 @@ class AegisCommandViewModel @JvmOverloads constructor(
             isBatteryOptimizationExempt = isDozeExempt,
             trustedContacts = persistedContacts,
             tripSession = persistedTrip,
+            allowFieldReports = !duress && meshRepo != null,
         )
     }
 
@@ -1547,7 +1551,17 @@ class AegisCommandViewModel @JvmOverloads constructor(
                                 trustedContacts = reconciled,
                             )
                         }
+                        val hazardReports = FieldOperationsCodec.parseHazards(visible)
+                        _navState.update { it.copy(fieldHazards = hazardReports) }
                     }
+                }
+            }
+        }
+        viewModelScope.launch {
+            while (true) {
+                delay(5 * 60 * 1000L)
+                _navState.update { current ->
+                    current.copy(fieldHazards = FieldOperationsCodec.parseHazards(_meshState.value.messages))
                 }
             }
         }
@@ -1628,6 +1642,54 @@ class AegisCommandViewModel @JvmOverloads constructor(
                 _meshState.update { state -> if (state.composerText.trim() == text) state.copy(composerText = "", sendError = null) else state.copy(sendError = null) }
             }.onFailure { error ->
                 _meshState.update { it.copy(sendError = error.message ?: "Message blocked by mesh security policy.") }
+            }
+        }
+    }
+
+    fun sendHazardReport(kind: HazardKind, severity: HazardSeverity, detail: String) {
+        val repo = meshRepo ?: return
+        if (_uiState.value.isRfSilent || _uiState.value.isDuressMode) return
+        val location = latestGnss
+        val telemetry = _uiState.value.telemetry
+        val lat = location?.latitude ?: telemetry.latitude
+        val lon = location?.longitude ?: telemetry.longitude
+        viewModelScope.launch {
+            runCatching {
+                repo.queueOutboundMessage(
+                    channel = MeshChannel.PUBLIC,
+                    text = FieldOperationsCodec.encodeHazard(kind, severity, detail),
+                    priority = "high",
+                    lat = lat,
+                    lon = lon,
+                    accuracyM = location?.accuracyMeters ?: telemetry.accuracyMeters,
+                )
+                MeshForegroundService.syncWithRfState(getApplication())
+            }.onFailure { error ->
+                _meshState.update { it.copy(sendError = error.message ?: "Hazard report could not be queued.") }
+            }
+        }
+    }
+
+    fun sendRescueTask(status: String, zone: String, detail: String) {
+        val repo = meshRepo ?: return
+        if (_uiState.value.isRfSilent || _uiState.value.isDuressMode) return
+        val location = latestGnss
+        val telemetry = _uiState.value.telemetry
+        val lat = location?.latitude ?: telemetry.latitude
+        val lon = location?.longitude ?: telemetry.longitude
+        viewModelScope.launch {
+            runCatching {
+                repo.queueOutboundMessage(
+                    channel = MeshChannel.GROUP,
+                    text = FieldOperationsCodec.encodeRescueTask(status, zone, detail),
+                    priority = "high",
+                    lat = lat,
+                    lon = lon,
+                    accuracyM = location?.accuracyMeters ?: telemetry.accuracyMeters,
+                )
+                MeshForegroundService.syncWithRfState(getApplication())
+            }.onFailure { error ->
+                _meshState.update { it.copy(sendError = error.message ?: "Rescue task could not be queued. Configure the shared group key.") }
             }
         }
     }
@@ -2274,6 +2336,7 @@ class AegisCommandViewModel @JvmOverloads constructor(
                 pinUnlockError = null,
             )
         }
+        _meshState.update { it.copy(allowFieldReports = meshRepo != null) }
     }
 
     fun clearLockPins() {
@@ -2286,6 +2349,7 @@ class AegisCommandViewModel @JvmOverloads constructor(
                 pinUnlockError = null,
             )
         }
+        _meshState.update { it.copy(allowFieldReports = meshRepo != null) }
     }
 
     fun unlockWithPin(candidate: String) {
@@ -2294,6 +2358,7 @@ class AegisCommandViewModel @JvmOverloads constructor(
                 _uiState.update {
                     it.copy(isLockedWithPin = false, isDuressMode = false, pinUnlockError = null)
                 }
+                _meshState.update { it.copy(allowFieldReports = meshRepo != null) }
             }
             PinUnlockOutcome.DURESS -> {
                 _uiState.update {
@@ -2304,6 +2369,7 @@ class AegisCommandViewModel @JvmOverloads constructor(
                         chatItems = emptyList(),
                     )
                 }
+                _meshState.update { it.copy(allowFieldReports = false, messages = emptyList(), trustedContacts = emptyList()) }
                 _navState.update { it.copy(waypoints = emptyList(), trackPoints = emptyList()) }
                 _meshState.update { it.copy(messages = emptyList()) }
                 _intelState.update { it.copy(rfObservations = emptyList()) }

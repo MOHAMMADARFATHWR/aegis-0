@@ -13,7 +13,8 @@ enum class MessagePriorityRank(val weight: Int) {
     PUBLIC(1),
     GROUP(2),
     DIRECT(3),
-    SOS(4),
+    HIGH(4),
+    SOS(5),
 }
 
 data class DtnEnvelope(
@@ -27,6 +28,8 @@ data class DtnEnvelope(
     val expiresAtMs: Long,
     val forwardedToPeers: MutableSet<String> = mutableSetOf(),
     val nextAttemptAfterMs: Long = 0L,
+    /** Unique local queue key; ACKs share the acknowledged message ID on the wire. */
+    val storageKey: String = msgIdHex,
 )
 
 /**
@@ -90,7 +93,8 @@ class DtnRouter(
 
         if (packet.type == MeshPacketType.ACK) {
             val targetIdHex = packet.msgIdHex
-            val existing = store[targetIdHex]
+            val isForUs = packet.dstIdHex.equals(localNodeIdHex, ignoreCase = true)
+            val existing = if (isForUs) store[targetIdHex] else null
             if (existing != null) {
                 val validRecipientAck = existing.packet.isBroadcast ||
                     packet.srcIdHex.equals(existing.packet.dstIdHex, ignoreCase = true)
@@ -100,7 +104,28 @@ class DtnRouter(
                 store[targetIdHex] = existing.copy(deliveryState = DeliveryState.DELIVERED)
                 return IncomingDecision.AckUpdated(targetIdHex)
             }
-            return IncomingDecision.IgnoredDuplicate
+            if (isForUs || packet.ttl <= 1) return IncomingDecision.IgnoredDuplicate
+
+            // ACKs reuse the original message ID, so keep them under a distinct local key.
+            val ackKey = "ack:${packet.msgIdHex}:${packet.srcIdHex}:${packet.dstIdHex}"
+            if (store.containsKey(ackKey)) return IncomingDecision.IgnoredDuplicate
+            val forwarded = packet.copy(ttl = (packet.ttl - 1).coerceAtMost(maxTtlHops))
+            insertWithQuota(
+                DtnEnvelope(
+                    msgIdHex = forwarded.msgIdHex,
+                    packet = forwarded,
+                    priorityRank = MessagePriorityRank.SOS,
+                    remainingSprayCopies = defaultSprayCopies,
+                    hopCount = (maxTtlHops - forwarded.ttl).coerceAtLeast(1),
+                    deliveryState = DeliveryState.RELAYED,
+                    createdAtMs = now,
+                    expiresAtMs = now + SOS_TTL_MS,
+                    forwardedToPeers = mutableSetOf(fromPeerId),
+                    nextAttemptAfterMs = now + jitterMs,
+                    storageKey = ackKey,
+                ),
+            )
+            return IncomingDecision.Accepted(false, true, packet)
         }
 
         if (seenLru.containsKey(packet.msgIdHex)) {
@@ -159,7 +184,7 @@ class DtnRouter(
 
     @Synchronized
     fun markForwarded(msgIdHex: String, peerId: String): DtnEnvelope? {
-        val existing = store[msgIdHex] ?: return null
+        val existing = store[msgIdHex] ?: store.values.firstOrNull { it.msgIdHex == msgIdHex && peerId !in it.forwardedToPeers } ?: return null
         existing.forwardedToPeers.add(peerId)
         val newCopies = (existing.remainingSprayCopies - 1).coerceAtLeast(0)
         val newState = if (existing.deliveryState == DeliveryState.DELIVERED) {
@@ -171,7 +196,7 @@ class DtnRouter(
             remainingSprayCopies = newCopies,
             deliveryState = newState,
         )
-        store[msgIdHex] = updated
+        store[existing.storageKey] = updated
         return updated
     }
 
@@ -200,22 +225,23 @@ class DtnRouter(
     }
 
     private fun insertWithQuota(envelope: DtnEnvelope) {
-        if (!store.containsKey(envelope.msgIdHex) && store.size >= maxStoreCapacity) {
+        if (!store.containsKey(envelope.storageKey) && store.size >= maxStoreCapacity) {
             // Evict lowest priority, oldest created first (§9.3 SOS > Direct > Group > Public)
             val victim = store.values.minWithOrNull(
                 compareBy<DtnEnvelope> { it.priorityRank.weight }.thenBy { it.createdAtMs },
             )
             if (victim != null) {
-                store.remove(victim.msgIdHex)
+                store.remove(victim.storageKey)
             }
         }
-        store[envelope.msgIdHex] = envelope
+        store[envelope.storageKey] = envelope
     }
 
     private fun inferPriority(packet: MeshPacket): MessagePriorityRank {
         return when {
             packet.type == MeshPacketType.SOS ||
                 (packet.flags and MeshPacket.FLAG_SOS_PRIORITY) != 0 -> MessagePriorityRank.SOS
+            (packet.flags and MeshPacket.FLAG_HIGH_PRIORITY) != 0 -> MessagePriorityRank.HIGH
             (packet.flags and MeshPacket.FLAG_DIRECT_ENC) != 0 -> MessagePriorityRank.DIRECT
             (packet.flags and MeshPacket.FLAG_GROUP_ENC) != 0 -> MessagePriorityRank.GROUP
             else -> MessagePriorityRank.PUBLIC

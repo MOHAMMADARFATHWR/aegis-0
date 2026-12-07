@@ -34,6 +34,7 @@ import com.example.data.OsmTileHttpConfig
 import com.example.data.RouteCoord
 import com.example.data.db.TrackPointEntity
 import com.example.data.db.WaypointEntity
+import com.example.mesh.FieldHazardReport
 import com.example.ui.screens.ActiveNavigationTarget
 import com.example.ui.theme.AegisShapes
 import com.example.ui.theme.AegisTheme
@@ -102,6 +103,8 @@ object OfflineMapGeoJsonBuilder {
     const val LAYER_TARGET = "aegis_target_layer"
     const val SRC_TARGET_LINE = "aegis_target_line_src"
     const val LAYER_TARGET_LINE = "aegis_target_line_layer"
+    const val SRC_HAZARDS = "aegis_hazards_src"
+    const val LAYER_HAZARDS = "aegis_hazards_layer"
 
     fun overlayColors(nightRedMode: Boolean): MapOverlayHexColors {
         return if (nightRedMode) {
@@ -261,6 +264,19 @@ object OfflineMapGeoJsonBuilder {
                     put("properties", JSONObject().put("label", target.label))
                 },
             )
+        }
+        return featureCollection(features)
+    }
+
+    fun buildHazardsGeoJson(reports: List<FieldHazardReport>): String {
+        val features = JSONArray()
+        reports.forEach { report ->
+            val lat = report.latitude ?: return@forEach
+            val lon = report.longitude ?: return@forEach
+            if (lat !in -90.0..90.0 || lon !in -180.0..180.0) return@forEach
+            features.put(pointFeature(lon, lat).apply {
+                put("properties", JSONObject().put("kind", report.kind.wire).put("severity", report.severity.wire))
+            })
         }
         return featureCollection(features)
     }
@@ -438,6 +454,7 @@ fun OfflineVectorMapView(
     waypoints: List<WaypointEntity>,
     trackPoints: List<TrackPointEntity>,
     nearbyPois: List<NearbyPoiResult> = emptyList(),
+    fieldHazards: List<FieldHazardReport> = emptyList(),
     activeTarget: ActiveNavigationTarget? = null,
     walkingRoutePoints: List<RouteCoord> = emptyList(),
     routeStart: RouteCoord? = null,
@@ -685,6 +702,7 @@ fun OfflineVectorMapView(
                                             waypoints = waypoints,
                                             trackPoints = trackPoints,
                                             nearbyPois = nearbyPois,
+                                            fieldHazards = fieldHazards,
                                             activeTarget = activeTarget,
                                             walkingRoutePoints = walkingRoutePoints,
                                             routeStart = routeStart,
@@ -733,6 +751,7 @@ fun OfflineVectorMapView(
                                     waypoints = waypoints,
                                     trackPoints = trackPoints,
                                     nearbyPois = nearbyPois,
+                                    fieldHazards = fieldHazards,
                                     activeTarget = activeTarget,
                                     walkingRoutePoints = walkingRoutePoints,
                                     routeStart = routeStart,
@@ -753,6 +772,7 @@ fun OfflineVectorMapView(
                                         waypoints = waypoints,
                                         trackPoints = trackPoints,
                                         nearbyPois = nearbyPois,
+                                        fieldHazards = fieldHazards,
                                         activeTarget = activeTarget,
                                         walkingRoutePoints = walkingRoutePoints,
                                         routeStart = routeStart,
@@ -853,12 +873,24 @@ private fun applyNavigationOverlays(
     waypoints: List<WaypointEntity>,
     trackPoints: List<TrackPointEntity>,
     nearbyPois: List<NearbyPoiResult>,
+    fieldHazards: List<FieldHazardReport>,
     activeTarget: ActiveNavigationTarget?,
     walkingRoutePoints: List<RouteCoord>,
     routeStart: RouteCoord?,
     routeEnd: RouteCoord?,
 ) {
     val palette = OfflineMapGeoJsonBuilder.overlayColors(nightRedMode)
+
+    upsertCircleOverlay(
+        style = style,
+        sourceId = OfflineMapGeoJsonBuilder.SRC_HAZARDS,
+        layerId = OfflineMapGeoJsonBuilder.LAYER_HAZARDS,
+        geoJson = OfflineMapGeoJsonBuilder.buildHazardsGeoJson(fieldHazards),
+        fillHex = if (nightRedMode) "#FF5252" else "#F43F5E",
+        radiusPx = 8f,
+        strokeHex = palette.userHaloHex,
+        strokeWidthPx = 2f,
+    )
 
     upsertLineOverlay(
         style = style,

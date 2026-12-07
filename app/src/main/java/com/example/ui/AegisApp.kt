@@ -47,6 +47,8 @@ import com.example.data.OfflineAreaRequest
 import com.example.data.OfflineRegionSummary
 import com.example.i18n.AegisLanguage
 import com.example.mesh.MeshChannel
+import com.example.mesh.HazardKind
+import com.example.mesh.HazardSeverity
 import com.example.mesh.SosEmergencyType
 import com.example.ui.components.AegisBackdrop
 import com.example.ui.components.FloatingNavDock
@@ -167,6 +169,8 @@ fun AegisApp(
         onCheckInTripOk = viewModel::checkInTripOk,
         onEndTripSharing = viewModel::endTripSharing,
         onDispatchCircleAlert = viewModel::dispatchTrustedCircleAlert,
+        onSendHazardReport = viewModel::sendHazardReport,
+        onSendRescueTask = viewModel::sendRescueTask,
         onSelectIntelTab = viewModel::selectIntelTab,
         onTriggerRfScan = viewModel::triggerRfScan,
         onSetRfRetentionHours = viewModel::setRfRetentionHours,
@@ -281,6 +285,8 @@ fun AegisShellContent(
     onCheckInTripOk: () -> Unit = {},
     onEndTripSharing: () -> Unit = {},
     onDispatchCircleAlert: (String) -> Unit = {},
+    onSendHazardReport: (HazardKind, HazardSeverity, String) -> Unit = { _, _, _ -> },
+    onSendRescueTask: (String, String, String) -> Unit = { _, _, _ -> },
     onSelectIntelTab: (IntelSubTab) -> Unit = {},
     onTriggerRfScan: (List<String>) -> Unit = {},
     onSetRfRetentionHours: (Int) -> Unit = {},
@@ -424,6 +430,8 @@ fun AegisShellContent(
                             onCheckInTripOk = onCheckInTripOk,
                             onEndTripSharing = onEndTripSharing,
                             onDispatchCircleAlert = onDispatchCircleAlert,
+                            onSendHazardReport = onSendHazardReport,
+                            onSendRescueTask = onSendRescueTask,
                             initiallyExpandTrustedCircle = true,
                         )
 

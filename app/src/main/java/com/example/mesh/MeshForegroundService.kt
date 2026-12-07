@@ -193,8 +193,8 @@ class MeshForegroundService : Service() {
                                         }
                                     }
                                     if (allOk) {
-                                        val updated = repo.router.markForwarded(env.msgIdHex, peerId)
-                                        if (updated != null) {
+                                        val updated = repo.router.markForwarded(env.storageKey, peerId)
+                                        if (updated != null && updated.packet.type != MeshPacketType.ACK) {
                                             repo.updateMessageState(
                                                 updated.msgIdHex,
                                                 updated.deliveryState.label,

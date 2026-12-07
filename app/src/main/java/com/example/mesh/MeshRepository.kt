@@ -107,6 +107,7 @@ class MeshRepository(
         val rawPayload = payloadJson.toByteArray(Charsets.UTF_8)
 
         var flags = 0
+        if (priority.equals("high", ignoreCase = true)) flags = flags or MeshPacket.FLAG_HIGH_PRIORITY
         if (lat != null && lon != null) flags = flags or MeshPacket.FLAG_HAS_LOCATION
         if (isSos) flags = flags or MeshPacket.FLAG_SOS_PRIORITY
 
@@ -135,6 +136,7 @@ class MeshRepository(
         val packetType = if (isSos) MeshPacketType.SOS else MeshPacketType.MSG
         val rank = when {
             isSos -> MessagePriorityRank.SOS
+            priority.equals("high", ignoreCase = true) -> MessagePriorityRank.HIGH
             channel == MeshChannel.DIRECT -> MessagePriorityRank.DIRECT
             channel == MeshChannel.GROUP -> MessagePriorityRank.GROUP
             else -> MessagePriorityRank.PUBLIC
@@ -256,6 +258,12 @@ class MeshRepository(
 
         // Verify signature if sender's Ed25519 key is known
         val knownSenderKeys = peerKeyCache[assembled.srcIdHex]
+        // Delivery receipts change durable message state and must be authenticated.
+        // Unknown or invalid ACKs are dropped instead of being treated as delivery proof.
+        if (assembled.type == MeshPacketType.ACK &&
+            (knownSenderKeys == null || !crypto.verifyPacket(assembled, knownSenderKeys.first))) {
+            return null
+        }
         if (knownSenderKeys != null && !crypto.verifyPacket(assembled, knownSenderKeys.first)) {
             return null
         }

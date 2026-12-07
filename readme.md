@@ -110,6 +110,7 @@ Click any module below to expand its full capability set, gestures, and offline 
 
 - **MapLibre GL Native (`TextureView` mode):** Renders local `pmtiles://` offline vector archives or pre-cached OpenStreetMap tile regions (`mbgl-offline.db`) in OLED Dark or Night-Red styles.
 - **Offline OSM Pedestrian A\* Router (`OsmWalkingRouter`):** Computes multi-waypoint walking routes entirely offline over cached OpenStreetMap trail/road graphs, with route-point picker and live backtrack navigation.
+- **Community Hazard Overlay:** Recent mesh reports for flooding, fire/smoke, blocked roads, and infrastructure damage appear as offline map pins. A route passing within 300 m of a reported hazard shows an advisory to verify conditions locally; reports are not treated as verified truth and do not automatically reroute.
 - **Live Orientation & Track Breadcrumbs:** Real-time heading cone, north-up / heading-up toggle, persistent track recorder, R-Tree spatial POI search (`aegis_intel.db`), and **GPX 1.1** import/export.
 - **Collision-Free HUD:** Flex-weighted coordinate pill on the left, collapsible tactical tool rail on the right, and bottom sheet search anchored cleanly above the floating dock.
 
@@ -121,6 +122,9 @@ Click any module below to expand its full capability set, gestures, and offline 
 - **Dual Local Transports:** Combines Bluetooth Low Energy GATT (`BleGattTransport`) and Wi-Fi Direct / Nearby Connections (`NearbyTransport`) with store-carry-forward **DTN multi-hop routing** (`DtnRouter`).
 - **Cryptographic Identity (`MeshCrypto`):** Hardware-backed Ed25519 signing keys verify sender authenticity and prevent replay/spoofing across `PUBLIC`, `DIRECT`, and `SOS` channels.
 - **Live Peer Radar Canvas:** Visualizes active nearby peers, hop counts, and RSSI signal quality in real time.
+- **Community Disaster Reports:** Publish a hazard type, severity, short field note, and current location when available. Reports use the existing signed mesh feed, receive high forwarding priority, and remain in the active hazard overlay for 24 hours.
+- **Search & Rescue Coordination:** Create tasks and post `ACTIVE` / `RESOLVED` updates through the encrypted group channel. Configure the shared group passphrase first; avoid including personal or sensitive details.
+- **Delivery Receipts & Priority Relay:** Signed ACK receipts can travel across relay nodes to the original sender. ACKs require a known sender key, and hazard/rescue traffic is queued below SOS priority.
 - **Zero-Accidental-Trigger SOS:** Requires **Slide-to-Arm** → **5-second haptic countdown** before broadcasting signed `SosEmergencyPacket` beacons with GPS fix, accuracy, battery level, and emergency category.
 
 </details>

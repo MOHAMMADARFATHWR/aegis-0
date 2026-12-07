@@ -104,6 +104,9 @@ import com.example.data.db.MeshPeerEntity
 import com.example.hal.CheckInTimerState
 import com.example.mesh.DeliveryState
 import com.example.mesh.DetectedSosAlert
+import com.example.mesh.FieldOperationsCodec
+import com.example.mesh.HazardKind
+import com.example.mesh.HazardSeverity
 import com.example.mesh.MeshChannel
 import com.example.mesh.MeshForegroundService
 import com.example.mesh.NearbySosBeaconState
@@ -143,6 +146,7 @@ data class MeshUiState(
     val trustedContacts: List<TrustedContact> = emptyList(),
     val tripSession: TripSafetySession = TripSafetySession(),
     val checkInState: CheckInTimerState = CheckInTimerState.Inactive,
+    val allowFieldReports: Boolean = true,
 )
 
 @Composable
@@ -174,6 +178,8 @@ fun MeshScreen(
     onCheckInTripOk: () -> Unit = {},
     onEndTripSharing: () -> Unit = {},
     onDispatchCircleAlert: (note: String) -> Unit = {},
+    onSendHazardReport: (HazardKind, HazardSeverity, String) -> Unit = { _, _, _ -> },
+    onSendRescueTask: (String, String, String) -> Unit = { _, _, _ -> },
     initiallyExpandTrustedCircle: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
@@ -186,6 +192,13 @@ fun MeshScreen(
     var inspectingPeer by remember { mutableStateOf<MeshPeerEntity?>(null) }
     var showGroupKeyDialog by remember { mutableStateOf(false) }
     var showQrIdentitySheet by remember { mutableStateOf(false) }
+    var fieldDialog by remember { mutableStateOf<String?>(null) }
+    var hazardKind by remember { mutableStateOf(HazardKind.FLOOD) }
+    var hazardSeverity by remember { mutableStateOf(HazardSeverity.WARNING) }
+    var fieldDetail by remember { mutableStateOf("") }
+    var rescueZone by remember { mutableStateOf("") }
+    val hazards = remember(meshState.messages) { FieldOperationsCodec.parseHazards(meshState.messages) }
+    val rescueTasks = remember(meshState.messages) { FieldOperationsCodec.parseRescueTasks(meshState.messages) }
 
     val blePermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
@@ -512,6 +525,45 @@ fun MeshScreen(
                 .testTag("mesh_message_feed"),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            item(key = "field_operations") {
+                FieldOperationsCard(
+                    hazardCount = hazards.size,
+                    rescueCount = rescueTasks.size,
+                    enabled = meshState.allowFieldReports && !isRfSilent,
+                    onReportHazard = {
+                        fieldDialog = "hazard"
+                        fieldDetail = ""
+                    },
+                    onCreateRescue = {
+                        fieldDialog = "rescue"
+                        fieldDetail = ""
+                        rescueZone = ""
+                    },
+                )
+            }
+            if (hazards.isNotEmpty()) {
+                item(key = "hazard_heading") { FieldOpsSectionHeading("LIVE HAZARDS", "${hazards.size} mesh reports") }
+                items(hazards.take(12), key = { "hazard_${it.messageId}" }) { report ->
+                    FieldOpsReportCard(
+                        title = report.kind.label,
+                        subtitle = "${report.severity.label} • ${report.senderId.takeLast(6).uppercase()} • ${if (report.latitude != null) "LOCATION" else "NO LOCATION"}",
+                        detail = report.detail,
+                        accent = when (report.severity) {
+                            HazardSeverity.DANGER -> colors.error
+                            HazardSeverity.WARNING -> colors.warning
+                            HazardSeverity.INFO -> colors.secondary
+                        },
+                    )
+                }
+            }
+            if (rescueTasks.isNotEmpty()) {
+                item(key = "rescue_heading") { FieldOpsSectionHeading("SEARCH & RESCUE", "${rescueTasks.size} updates") }
+                items(rescueTasks.take(8), key = { "rescue_${it.messageId}" }) { report ->
+                    RescueTaskCard(report) { status ->
+                        onSendRescueTask(status, report.zone, report.detail)
+                    }
+                }
+            }
             item(key = "trusted_circle_trip_card") {
                 TrustedCircleTripCard(
                     contacts = meshState.trustedContacts,
@@ -707,6 +759,147 @@ fun MeshScreen(
                 showGroupKeyDialog = false
             },
         )
+    }
+
+    fieldDialog?.let { dialog ->
+        val isHazard = dialog == "hazard"
+        AlertDialog(
+            onDismissRequest = { fieldDialog = null },
+            title = { Text(if (isHazard) "REPORT A HAZARD" else "SEARCH & RESCUE TASK") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (isHazard) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            HazardKind.entries.forEach { kind ->
+                                TextButton(onClick = { hazardKind = kind }) {
+                                    Text(if (hazardKind == kind) "• ${kind.label}" else kind.label, maxLines = 1)
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            HazardSeverity.entries.forEach { severity ->
+                                TextButton(onClick = { hazardSeverity = severity }) {
+                                    Text(if (hazardSeverity == severity) "• ${severity.label}" else severity.label)
+                                }
+                            }
+                        }
+                    } else {
+                        OutlinedTextField(
+                            value = rescueZone,
+                            onValueChange = { rescueZone = it.take(48) },
+                            label = { Text("Search zone / callsign") },
+                            singleLine = true,
+                        )
+                    }
+                    OutlinedTextField(
+                        value = fieldDetail,
+                        onValueChange = { fieldDetail = it.take(110) },
+                        label = { Text(if (isHazard) "What is happening?" else "Task update / safe description") },
+                        minLines = 2,
+                    )
+                    Text(
+                        if (isHazard) "Broadcast via mesh with your latest GNSS fix when available. Reports are observations, not verified ground truth."
+                        else "Sent to the configured encrypted group. Avoid names or sensitive personal details.",
+                        style = type.log,
+                        color = colors.textSecondary,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = fieldDetail.isNotBlank() && (isHazard || rescueZone.isNotBlank()),
+                    onClick = {
+                        if (isHazard) onSendHazardReport(hazardKind, hazardSeverity, fieldDetail.trim())
+                        else onSendRescueTask("OPEN", rescueZone.trim(), fieldDetail.trim())
+                        fieldDialog = null
+                    },
+                ) { Text(if (isHazard) "QUEUE REPORT" else "QUEUE TASK") }
+            },
+            dismissButton = { TextButton(onClick = { fieldDialog = null }) { Text("CANCEL") } },
+        )
+    }
+}
+
+@Composable
+private fun FieldOperationsCard(
+    hazardCount: Int,
+    rescueCount: Int,
+    enabled: Boolean,
+    onReportHazard: () -> Unit,
+    onCreateRescue: () -> Unit,
+) {
+    val colors = AegisTheme.colors
+    val type = AegisTheme.typography
+    Column(
+        modifier = Modifier.fillMaxWidth().clip(AegisShapes.CardHero)
+            .background(Brush.horizontalGradient(listOf(colors.surfaceContainerHigh, colors.surfaceContainerLow)))
+            .border(AegisShapes.BorderWidth, colors.outlineHighlight, AegisShapes.CardHero)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Filled.Warning, contentDescription = null, tint = colors.warning)
+            Column(modifier = Modifier.weight(1f)) {
+                Text("COMMUNITY DISASTER MESH", style = type.label.copy(fontWeight = FontWeight.Bold), color = colors.primary)
+                Text("$hazardCount hazards • $rescueCount rescue updates", style = type.log, color = colors.textSecondary)
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onReportHazard, enabled = enabled, modifier = Modifier.weight(1f)) { Text("REPORT HAZARD") }
+            OutlinedButton(onClick = onCreateRescue, enabled = enabled, modifier = Modifier.weight(1f)) { Text("RESCUE TASK") }
+        }
+        if (!enabled) Text("Enable radio and configure mesh to send field reports.", style = type.log, color = colors.textSecondary)
+    }
+}
+
+@Composable
+private fun FieldOpsSectionHeading(title: String, count: String) {
+    val colors = AegisTheme.colors
+    val type = AegisTheme.typography
+    Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(title, style = type.log.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.sp), color = colors.primary)
+        Text(count, style = type.log, color = colors.textSecondary)
+    }
+}
+
+@Composable
+private fun FieldOpsReportCard(title: String, subtitle: String, detail: String, accent: Color) {
+    val colors = AegisTheme.colors
+    val type = AegisTheme.typography
+    Column(
+        Modifier.fillMaxWidth().clip(AegisShapes.BentoTile).background(colors.surfaceContainerLow)
+            .border(AegisShapes.BorderWidth, accent.copy(alpha = 0.55f), AegisShapes.BentoTile).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(title, style = type.label.copy(fontWeight = FontWeight.Bold), color = accent)
+        Text(subtitle, style = type.log, color = colors.textSecondary)
+        Text(detail, style = type.body, color = colors.textPrimary)
+    }
+}
+
+@Composable
+private fun RescueTaskCard(report: com.example.mesh.RescueTaskReport, onUpdate: (String) -> Unit) {
+    val colors = AegisTheme.colors
+    Column(
+        Modifier.fillMaxWidth().clip(AegisShapes.BentoTile).background(colors.surfaceContainerLow)
+            .border(AegisShapes.BorderWidth, colors.primary.copy(alpha = 0.55f), AegisShapes.BentoTile).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text("${report.status} • ${report.zone.ifBlank { "FIELD TASK" }}", style = AegisTheme.typography.label.copy(fontWeight = FontWeight.Bold), color = colors.primary)
+        Text("${report.senderId.takeLast(6).uppercase()} • ${if (report.latitude != null) "LOCATION ATTACHED" else "NO LOCATION"}", style = AegisTheme.typography.log, color = colors.textSecondary)
+        Text(report.detail, style = AegisTheme.typography.body, color = colors.textPrimary)
+        if (!report.status.equals("RESOLVED", ignoreCase = true)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(onClick = { onUpdate("ACTIVE") }, modifier = Modifier.weight(1f)) { Text("TAKE TASK") }
+                OutlinedButton(onClick = { onUpdate("RESOLVED") }, modifier = Modifier.weight(1f)) { Text("RESOLVED") }
+            }
+        }
     }
 }
 
@@ -956,6 +1149,7 @@ private fun MeshMessageCard(
     val colors = AegisTheme.colors
     val type = AegisTheme.typography
     val isSos = msg.payloadText.startsWith("[SOS")
+    val displayText = FieldOperationsCodec.displayText(msg.payloadText)
     val stateEnum = DeliveryState.entries.firstOrNull { it.label == msg.state } ?: DeliveryState.QUEUED
 
     Column(
@@ -1001,7 +1195,7 @@ private fun MeshMessageCard(
         }
 
         Text(
-            text = msg.payloadText,
+            text = displayText,
             style = type.body,
             color = colors.textPrimary,
         )

@@ -99,6 +99,7 @@ import com.example.data.RouteCoord
 import com.example.data.WalkingRoute
 import com.example.data.db.TrackPointEntity
 import com.example.data.db.WaypointEntity
+import com.example.mesh.FieldHazardReport
 import com.example.hal.CoordinateFormat
 import com.example.hal.GeoMath
 import com.example.ui.components.CompassRingOverlay
@@ -156,6 +157,7 @@ data class NavUiState(
     val routeStatusMessage: String? = null,
     val isPickRoutePointsMode: Boolean = false,
     val offlineGraphStats: OfflineGraphStats = OfflineGraphStats(),
+    val fieldHazards: List<FieldHazardReport> = emptyList(),
 )
 
 private val NAV_CATEGORIES = listOf(
@@ -221,6 +223,14 @@ fun NavScreen(
     val reducedMotion = AegisTheme.reducedMotion
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val nearbyRouteHazards = remember(navState.walkingRoute, navState.fieldHazards) {
+        val points = navState.walkingRoute?.points.orEmpty()
+        navState.fieldHazards.filter { hazard ->
+            val lat = hazard.latitude ?: return@filter false
+            val lon = hazard.longitude ?: return@filter false
+            points.any { point -> GeoMath.haversineDistanceMeters(lat, lon, point.lat, point.lon) <= 300.0 }
+        }
+    }
 
     var sheetExpanded by remember { mutableStateOf(false) }
     var toolsExpanded by remember { mutableStateOf(false) }
@@ -327,6 +337,7 @@ fun NavScreen(
                 waypoints = navState.waypoints,
                 trackPoints = navState.trackPoints,
                 nearbyPois = navState.nearbyPois,
+                fieldHazards = navState.fieldHazards,
                 activeTarget = navState.activeTarget,
                 walkingRoutePoints = navState.walkingRoute?.points.orEmpty(),
                 routeStart = navState.routeStart,
@@ -446,6 +457,31 @@ fun NavScreen(
                             modifier = Modifier.size(15.dp),
                         )
                     }
+                }
+
+                if (navState.fieldHazards.isNotEmpty()) {
+                    Text(
+                        text = "⚠ ${navState.fieldHazards.size} RECENT MESH HAZARDS • MAP OVERLAY",
+                        style = type.log.copy(fontWeight = FontWeight.Bold),
+                        color = colors.warning,
+                        modifier = Modifier
+                            .clip(AegisShapes.Pill)
+                            .background(colors.surfaceBase.copy(alpha = 0.92f))
+                            .border(AegisShapes.BorderWidth, colors.warning.copy(alpha = 0.6f), AegisShapes.Pill)
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                    )
+                }
+                if (nearbyRouteHazards.isNotEmpty()) {
+                    Text(
+                        text = "ROUTE WARNING • ${nearbyRouteHazards.size} REPORTED HAZARD(S) WITHIN 300 M • VERIFY LOCALLY",
+                        style = type.log.copy(fontWeight = FontWeight.Bold),
+                        color = colors.error,
+                        modifier = Modifier
+                            .clip(AegisShapes.Pill)
+                            .background(colors.errorTint.copy(alpha = 0.95f))
+                            .border(AegisShapes.BorderWidth, colors.error, AegisShapes.Pill)
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                    )
                 }
 
                 if (navState.telemetry.mode == TelemetryMode.PERMISSION_DENIED) {
